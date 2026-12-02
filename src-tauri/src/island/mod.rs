@@ -18,7 +18,10 @@
 //!   `comp`, `paragraph`, `glyph` — drawing and Win32. They don't decide anything: they return a request and the
 //!   feature carries it out.
 
+mod app_field;
 mod app_news;
+mod app_swipe;
+mod app_time;
 mod apps;
 mod capture;
 mod comp;
@@ -45,6 +48,7 @@ mod player;
 mod problem;
 mod record;
 mod record_panel;
+mod region;
 mod reminders;
 mod render;
 mod scan;
@@ -87,6 +91,7 @@ use player::Player;
 use problem::Problems;
 use record::Recording;
 use record_panel::RecordPanel;
+use region::UserRegion;
 use reminders::Reminders;
 use scan::Scan;
 use screenshot::Shots;
@@ -115,11 +120,12 @@ use windows::{
             WindowsAndMessaging::{
                 DefWindowProcW, DispatchMessageW, FindWindowW, GetMessageW, KillTimer,
                 MA_NOACTIVATE, MSG, PostMessageW, PostQuitMessage, RegisterWindowMessageW,
-                SetTimer, TranslateMessage, WM_CAPTURECHANGED, WM_CHAR, WM_COPYDATA,
-                WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_INPUT, WM_KEYDOWN,
-                WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL, WM_MOUSEMOVE,
-                WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCLBUTTONDOWN, WM_POWERBROADCAST,
-                WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETTINGCHANGE, WM_TIMER,
+                SetTimer, TranslateMessage, WA_INACTIVE, WM_ACTIVATE, WM_CAPTURECHANGED, WM_CHAR,
+                WM_COPYDATA, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_ENDSESSION, WM_HOTKEY, WM_INPUT,
+                WM_KEYDOWN, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEACTIVATE, WM_MOUSEHWHEEL,
+                WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCLBUTTONDOWN,
+                WM_POWERBROADCAST, WM_QUERYENDSESSION, WM_RBUTTONUP, WM_SETTINGCHANGE,
+                WM_TIMECHANGE, WM_TIMER,
             },
         },
     },
@@ -198,6 +204,8 @@ mod timers {
     pub const SCAN_COPIED: usize = 38;
     /// The nearest of the apps' timers.
     pub const APPS: usize = 39;
+    /// A running time an app shows changes its text.
+    pub const APP_CLOCK: usize = 40;
 }
 
 const INSTANCE: &str = "Local\\GreatIsland.Island";
@@ -460,6 +468,7 @@ struct App {
     apps: Apps,
     app_news: AppNews,
     pointer: Pointer,
+    region: UserRegion,
 
     monitor: MonitorId,
     scale: f32,
@@ -577,6 +586,7 @@ impl App {
             apps: Apps::default(),
             app_news: AppNews::default(),
             pointer: Pointer::new(),
+            region: UserRegion::default(),
             monitor,
             scale: 1.0,
             frame: (layout::FRAME_WIDTH, 100.0),
@@ -594,6 +604,7 @@ impl App {
 
     fn start(&mut self) {
         self.set_timer(timers::TICK, TICK_MS);
+        self.read_region();
         self.sync_apps();
         self.relayout();
         self.sync_visibility();
@@ -664,6 +675,10 @@ impl App {
             // Only while an app's page has taken the keyboard: the island never has it otherwise.
             WM_KEYDOWN if island => self.on_app_key(wparam),
             WM_CHAR if island => self.on_app_char(wparam),
+            WM_ACTIVATE if island && (wparam.0 & 0xFFFF) as u32 == WA_INACTIVE => {
+                self.on_keyboard_lost();
+                return None;
+            }
             WM_MEDIA => self.on_media(),
             WM_CONTROLS => self.on_controls(),
             WM_RECORD => self.on_record_events(),
@@ -690,8 +705,13 @@ impl App {
             WM_FAULT => self.on_faults(),
             WM_POWERBROADCAST => {
                 self.on_power();
+                // PBT_APMRESUMEAUTOMATIC: back from sleep, with or without a user.
+                if wparam.0 == 0x12 {
+                    self.on_clock_changed();
+                }
                 return Some(LRESULT(1));
             }
+            WM_TIMECHANGE => self.on_clock_changed(),
             WM_DEMO if wparam.0 == DEMO_SYSTEM => self.demo_system(),
             WM_DEMO if wparam.0 == DEMO_DEVICES => self.demo_devices(),
             WM_DEMO if wparam.0 == DEMO_UPDATE => self.demo_update(),
@@ -701,8 +721,7 @@ impl App {
                 self.relayout();
                 self.follow_monitor();
             }
-            // PrtSc could have been handed to the island or given back to Snipping Tool.
-            WM_SETTINGCHANGE if island => self.sync_shot_key(),
+            WM_SETTINGCHANGE if island => self.on_setting_change(),
             // The island's position and scale are set by us.
             WM_DPICHANGED => {}
             WM_QUERYENDSESSION => {
@@ -757,6 +776,7 @@ impl App {
             timers::FOLLOW => self.on_follow_timer(),
             timers::SCAN_COPIED => self.on_scan_copied_timer(),
             timers::APPS => self.on_apps_timer(),
+            timers::APP_CLOCK => self.on_app_clock_timer(),
             _ => {}
         }
     }

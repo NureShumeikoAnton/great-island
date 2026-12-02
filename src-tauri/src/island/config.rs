@@ -8,7 +8,7 @@ use super::App;
 use crate::{
     fault::{Cause, Fault, What},
     lang, persist, platform,
-    settings::{Recovery, Settings},
+    settings::{Recovery, Settings, StartPage},
 };
 use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
 
@@ -77,13 +77,21 @@ impl App {
     }
 
     pub(super) fn open_settings(&mut self) {
+        self.open_settings_on(None);
+    }
+
+    /// A window already open only comes to the front: it stays on the page it shows.
+    pub(super) fn open_settings_on(&mut self, page: Option<StartPage>) {
         // A new process can't bring itself to the front: allow it (the island has just received a click or a tray
         // command, so it holds that right).
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
         }
         let language = format!("--lang={}", lang::current().code());
-        if let Err(e) = platform::relaunch(&["--settings", &language]) {
+        let mut args = vec!["--settings".to_string(), language];
+        args.extend(page.map(|p| format!("{}{}", StartPage::ARG, p.id())));
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        if let Err(e) = platform::relaunch(&args) {
             self.report(Fault::new(What::SettingsOpen, e.into()));
         }
     }

@@ -5,6 +5,22 @@ New entries go at the top under "Unreleased" and move under a version number whe
 
 ## Unreleased
 
+## 0.10.1 — 2026-12-02
+
+### Added
+
+- The "Clock" app: a timer, a stopwatch with hundredths, up to 50 alarms with a sound of their own and repeat days and world time with analog dials; the timer and the stopwatch are pages of the ribbon, an alarm rings through Do Not Disturb too.
+- Row of apps: the "Add…" tile opens the "Apps & Connectors" section of the settings.
+
+### Changed
+
+- The "Air raid alerts" connector is available only when the country in Windows settings is Ukraine.
+
+### Fixed
+
+- An error shown again no longer closes an open app's page.
+- An app's page and its card on the ribbon no longer blink when a press changes their keys.
+
 ## 0.10.0 — 2026-11-23
 
 ### Added

@@ -34,6 +34,8 @@ mod platform;
 /// Public for `examples/play_probe.rs`: plays a real file through Media Engine.
 pub mod play;
 mod record;
+mod region;
+mod ringtone;
 mod scheduler;
 mod select;
 mod settings;
@@ -67,7 +69,7 @@ pub fn run() {
             .iter()
             .find_map(|arg| arg.strip_prefix("--lang="))
             .and_then(lang::Lang::from_code);
-        settings_app::run(island_lang);
+        settings_app::run(island_lang, settings::StartPage::from_args(&args));
     } else {
         crash::install(crash::Role::Island);
         let attempt = args

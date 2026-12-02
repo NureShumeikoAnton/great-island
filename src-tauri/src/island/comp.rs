@@ -205,6 +205,32 @@ impl Comp {
         }
     }
 
+    /// A hand of a clock: a full turn every `period_ms` from `from` degrees, forever, by the
+    /// compositor alone. `steps` makes it tick instead of glide (a mechanical seconds hand).
+    pub fn turn_forever(
+        &self,
+        target: &impl Interface,
+        from: f32,
+        period_ms: u32,
+        steps: Option<i32>,
+    ) -> Result<()> {
+        let anim = self.compositor.CreateScalarKeyFrameAnimation()?;
+        let ease: CompositionEasingFunction = match steps {
+            Some(n) => self
+                .compositor
+                .CreateStepEasingFunctionWithStepCount(n)?
+                .cast()?,
+            None => self.compositor.CreateLinearEasingFunction()?.cast()?,
+        };
+        anim.InsertKeyFrame(0.0, from)?;
+        anim.InsertKeyFrameWithEasingFunction(1.0, from + 360.0, &ease)?;
+        anim.SetDuration(duration(period_ms))?;
+        anim.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        target
+            .cast::<CompositionObject>()?
+            .StartAnimation(&HSTRING::from("RotationAngleInDegrees"), &anim)
+    }
+
     pub fn animate_scalar(
         &self,
         target: &impl Interface,

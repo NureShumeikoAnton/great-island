@@ -87,7 +87,7 @@ export interface AppPrefs {
 export interface AppView {
   id: string;
   title: string;
-  icon: "calculator" | "siren";
+  icon: "calculator" | "siren" | "clock";
   /** A connector's service: its terms are confirmed before it is turned on. */
   connector: ServiceView | null;
   onByDefault: boolean;
@@ -110,8 +110,16 @@ export interface FieldView {
   sub: string;
   /** Not null: a new group of rows starts here, under this title (empty: no title). */
   group: string | null;
-  kind: "toggle" | "choice" | "text" | "lookup" | "hotkey";
+  kind: "toggle" | "choice" | "text" | "lookup" | "lookups" | "number" | "hotkey";
   default: unknown;
+  /** A choice's options; empty for the other kinds. */
+  options: { value: string; label: string }[];
+  /** How many items a list of lookups holds, a number's largest value; 0 for the other kinds. */
+  max: number;
+  /** A number's smallest value; 0 for the other kinds. */
+  min: number;
+  /** After a number ("min"); empty for the other kinds. */
+  unit: string;
 }
 
 /** An item of a lookup field. */

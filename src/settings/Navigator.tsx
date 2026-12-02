@@ -28,14 +28,25 @@ export type PageId =
   | "app"
   | "terms"
   | "lookup"
+  | "choice"
   | "energy"
   | "language"
   | "about"
   | "journal";
 
+/** The pages the island may open the window on (`StartPage` in `settings.rs`), over the main one. */
+const START_PAGES: PageId[] = ["apps"];
+
+declare global {
+  interface Window {
+    /** Set by the window before this script runs; null — the main page. */
+    __startPage?: PageId | null;
+  }
+}
+
 export interface Route {
   id: PageId;
-  /** A reminder's id for its pages, an app's for its page and terms, "app/key" for a lookup. */
+  /** A reminder's id for its pages, an app's for its page and terms, "app/key" for a lookup or a choice. */
   param?: string;
 }
 
@@ -60,14 +71,18 @@ const OPEN = { transform: "none", filter: "brightness(1)" };
 
 export function Navigator({ render }: { render: (route: Route) => { title: string; body: ReactNode } }) {
   const { t } = useTranslation();
-  const [stack, setStack] = useState<Entry[]>([{ route: { id: "main" }, key: 0 }]);
+  const [stack, setStack] = useState<Entry[]>(() => {
+    const main: Entry = { route: { id: "main" }, key: 0 };
+    const start = window.__startPage;
+    return start && START_PAGES.includes(start) ? [main, { route: { id: start }, key: 1 }] : [main];
+  });
   const [leaving, setLeaving] = useState<Entry | null>(null);
   const stackRef = useRef(stack);
   stackRef.current = stack;
   const motion = useRef<"push" | "pop" | null>(null);
   // One move at a time: a second click during a slide is dropped.
   const busy = useRef(false);
-  const nextKey = useRef(1);
+  const nextKey = useRef(2);
   const pages = useRef(new Map<number, HTMLDivElement>());
 
   const go = useCallback((route: Route) => {
@@ -84,6 +99,14 @@ export function Navigator({ render }: { render: (route: Route) => { title: strin
     motion.current = "pop";
     setLeaving(s[s.length - 1]);
     setStack(s.slice(0, -1));
+  }, []);
+
+  // Opened on a start page: the main one under it is covered from the first frame.
+  useLayoutEffect(() => {
+    for (const { key } of stackRef.current.slice(0, -1)) {
+      const page = pages.current.get(key);
+      if (page) page.style.visibility = "hidden";
+    }
   }, []);
 
   useLayoutEffect(() => {

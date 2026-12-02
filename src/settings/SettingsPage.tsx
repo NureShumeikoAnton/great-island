@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { useTranslation } from "react-i18next";
 import { api, type AppInfo, type AppView, type Display, type Reminder, type Settings, type UpdateView } from "../api";
-import { AppPage, AppsPage, LookupPage, TermsPage } from "./pages/Apps";
+import { AppPage, AppsPage, ChoicePage, LookupPage, TermsPage } from "./pages/Apps";
 import { Glyph } from "./icons";
 import { Navigator, type Route } from "./Navigator";
 import { AboutPage, EnergyPage, LanguagePage } from "./pages/General";
@@ -179,6 +179,11 @@ export function SettingsPage() {
         const [id, key] = (route.param ?? "").split("/");
         const field = state.apps.find((a) => a.id === id)?.fields.find((f) => f.key === key);
         return { title: field?.label ?? "", body: <LookupPage param={route.param ?? ""} /> };
+      }
+      case "choice": {
+        const [id, key] = (route.param ?? "").split("/");
+        const field = state.apps.find((a) => a.id === id)?.fields.find((f) => f.key === key);
+        return { title: field?.label ?? "", body: <ChoicePage param={route.param ?? ""} /> };
       }
       case "energy":
         return { title: t("page.energy"), body: <EnergyPage /> };

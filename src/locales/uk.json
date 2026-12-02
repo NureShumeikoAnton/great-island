@@ -183,5 +183,7 @@
   "apps.cancel": "Скасувати",
   "apps.not_chosen": "Не вибрано",
   "apps.search": "Пошук",
-  "apps.nothing_found": "Нічого не знайдено"
+  "apps.nothing_found": "Нічого не знайдено",
+  "apps.add_item": "Додати…",
+  "apps.remove_item": "Прибрати"
 }

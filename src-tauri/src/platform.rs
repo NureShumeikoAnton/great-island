@@ -4,6 +4,7 @@
 use crate::{
     fault::{Cause, Failed},
     hotkey::{Hotkey, Key},
+    region::Region,
 };
 use std::{
     ffi::OsString,
@@ -19,8 +20,8 @@ use windows::{
             HWND, LPARAM, POINT, RECT, SYSTEMTIME, WPARAM,
         },
         Globalization::{
-            DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, GetUserPreferredUILanguages,
-            MUI_LANGUAGE_NAME, TIME_NOSECONDS,
+            DATE_SHORTDATE, GetDateFormatEx, GetTimeFormatEx, GetUserDefaultGeoName,
+            GetUserPreferredUILanguages, MUI_LANGUAGE_NAME, TIME_NOSECONDS,
         },
         Graphics::Gdi::{
             CreateRectRgn, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR,
@@ -124,6 +125,20 @@ pub fn utc_offset_ms(unix_ms: u64) -> i64 {
     let local_ms = (ticks.saturating_sub(116_444_736_000_000_000) / 10_000) as i64;
     // Whole minutes: the reading above drops the milliseconds' remainder.
     ((local_ms - unix_ms as i64) as f64 / 60_000.0).round() as i64 * 60_000
+}
+
+/// Windows' "Country or region". Not the locale's country: a Ukrainian user often formats dates
+/// as `ru-RU` or `en-US`.
+pub fn user_region() -> Result<Region, Failed> {
+    let mut name = [0u16; 16];
+    // Counts the closing null; 0 is a failure.
+    let n = unsafe { GetUserDefaultGeoName(&mut name) };
+    if n <= 0 {
+        return Err(windows::core::Error::from_thread().into());
+    }
+    Ok(Region::parse(&String::from_utf16_lossy(
+        &name[..(n - 1) as usize],
+    )))
 }
 
 /// A Unix moment (ms) on this computer's clock and in its time zone.

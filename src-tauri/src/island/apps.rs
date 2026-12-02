@@ -5,13 +5,16 @@
 //!    hear `Values` when their settings changed. A connector turned on after the start says
 //!    "Service connected" (`app_news.rs`).
 //! 2. The island pulled up (with the mouse or two fingers) opens the row of apps that are on,
-//!    in the catalog's order; it closes by a pull down or, like the control center, when the
-//!    cursor leaves it. With no app on, the pull up leads nowhere.
+//!    in the catalog's order, and a + last that opens the settings on the apps' section; it
+//!    closes by a pull down or, like the control center, when the cursor leaves it. With no app
+//!    on, the pull up leads nowhere.
 //! 3. A tile opens the app's page in the row's place. An app that wants the keyboard gets it:
 //!    the island takes the focus, and gives it back to the window that had it when the page
 //!    closes. A press on the island while the page is open takes it again.
-//! 4. The page stays while the cursor is away. The ‹ goes back to the row; Esc closes the row
-//!    too. A closed page ends what the user did in an app that lives one opening (the
+//! 4. The page stays while the cursor is away, unless its app gives it a time to close (the
+//!    clock: 3 s); never while a field types or an editor is open. Such a page closes at once
+//!    when a press elsewhere takes the keyboard from it. The ‹ goes back to the row; Esc closes
+//!    the row too. A closed page ends what the user did in an app that lives one opening (the
 //!    calculator): the island makes it anew (`Manifest::lifetime`).
 //! 5. Every effect an app asks for is checked against its manifest first (`apps::host`); a
 //!    refusal is the app's bug: a journal line. Timers share one Windows timer
@@ -20,19 +23,28 @@
 //! 6. After every event the island asks the app what it shows outside its page: a notice, a
 //!    page of the ribbon, a badge (`app_news.rs`).
 
-use super::{App, timers, view::AppTile, window::WM_APPS};
+use super::{
+    App,
+    app_field::Presses,
+    app_swipe::RowDrag,
+    timers,
+    view::{AppTile, FieldEdit},
+    window::WM_APPS,
+};
 use crate::{
     apps::{
         Applet, Context, Effect, Event, Key, Kind, Live, catalog,
         host::{self, Refusal, Timers},
         net::{Request, Response},
         prefs::Values,
+        ui::Page,
     },
     capture::adapters::SystemClipboard,
     fault::{Failed, Fault, What},
     journal,
     lang::tr,
     persist, platform,
+    settings::StartPage,
     stage::Sheet,
     update::adapters::http,
 };
@@ -41,7 +53,7 @@ use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::{
         Input::KeyboardAndMouse::{
-            GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_ESCAPE, VK_RETURN,
+            GetKeyState, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_ESCAPE, VK_RETURN, VK_UP,
         },
         WindowsAndMessaging::{GetForegroundWindow, IsWindow, PostMessageW, SetForegroundWindow},
     },
@@ -53,7 +65,13 @@ const ANSWER_LIMIT: usize = 4 * 1024 * 1024;
 pub(super) struct Apps {
     /// The apps that are on, in the row's order.
     pub(super) list: Vec<Slot>,
-    open: Option<usize>,
+    pub(super) open: Option<usize>,
+    /// The field that has the keyboard, and where its caret is.
+    pub(super) edit: Option<FieldEdit>,
+    /// How far the page's list is scrolled.
+    pub(super) scroll: f32,
+    pub(super) presses: Presses,
+    pub(super) drag: Option<RowDrag>,
     /// The window that had the keyboard before a page took it, as a number.
     focus_back: Option<isize>,
     /// The page was opened from the ribbon: the ‹ goes back there, not to the row.
@@ -70,6 +88,8 @@ pub(super) struct Slot {
     pub(super) live: Option<Live>,
     /// Its service failed and that was said: said again only after an answer.
     failing: bool,
+    /// Its state could not be written and that was said: said again only after a save worked.
+    save_failing: bool,
 }
 
 struct Answer {
@@ -83,6 +103,10 @@ impl Default for Apps {
         Self {
             list: Vec::new(),
             open: None,
+            edit: None,
+            scroll: 0.0,
+            presses: Presses::default(),
+            drag: None,
             focus_back: None,
             from_ribbon: false,
             timers: Timers::default(),
@@ -94,8 +118,18 @@ impl Default for Apps {
 /// What the scene needs from the apps, copied: see `render::ViewInput`.
 pub(super) struct AppsInput {
     pub(super) tiles: Vec<AppTile>,
-    /// The open page: the app's id, its title and its tree.
-    pub(super) page: Option<(&'static str, String, crate::apps::ui::Node)>,
+    pub(super) page: Option<PageInput>,
+}
+
+pub(super) struct PageInput {
+    pub(super) id: &'static str,
+    /// The bar's: the page's own, or the app's name.
+    pub(super) title: String,
+    pub(super) page: Page,
+    pub(super) unix_ms: u64,
+    pub(super) utc_offset_ms: i64,
+    pub(super) scroll: f32,
+    pub(super) edit: Option<FieldEdit>,
 }
 
 fn short(manifest: &crate::apps::Manifest) -> String {
@@ -107,9 +141,9 @@ fn short(manifest: &crate::apps::Manifest) -> String {
 }
 
 impl App {
-    /// At start (`booting`) and after the settings file changed.
+    /// At start (`booting`), after the settings file changed and after the country did.
     pub(super) fn sync_apps(&mut self) {
-        let wanted = catalog::on(&self.settings.apps);
+        let wanted = catalog::on(&self.settings.apps, self.region.now);
         let wanted_ids: Vec<&'static str> = wanted.iter().map(|a| a.manifest().id).collect();
         let open_id = self.apps.open.map(|i| self.apps.list[i].id);
         if open_id.is_some_and(|id| !wanted_ids.contains(&id)) {
@@ -139,12 +173,17 @@ impl App {
                     }
                 }
                 None => {
+                    let mut app = app;
+                    if let Some(state) = persist::load_app_state(manifest.id) {
+                        app.restore(&state);
+                    }
                     self.apps.list.push(Slot {
                         app,
                         id: manifest.id,
                         values,
                         live: None,
                         failing: false,
+                        save_failing: false,
                     });
                     started.push((self.apps.list.len() - 1, Event::Started));
                     if !self.problems.booting && matches!(manifest.kind, Kind::Connector(_)) {
@@ -169,6 +208,16 @@ impl App {
 
     pub(super) fn app_open(&self) -> bool {
         self.apps.open.is_some()
+    }
+
+    /// How long after the cursor leaves the open page closes; `None` — it stays: the app wants
+    /// it so, or the user is typing or in an editor.
+    pub(super) fn page_close_away(&self) -> Option<u32> {
+        let i = self.apps.open?;
+        let ms = self.apps.list[i].app.manifest().close_away_ms?;
+        let editing =
+            self.apps.edit.is_some() || self.open_page().is_some_and(|p| p.back.is_some());
+        (!editing).then_some(ms)
     }
 
     fn context<'a>(&self, values: &'a Values) -> Context<'a> {
@@ -210,7 +259,16 @@ impl App {
             let slot = &self.apps.list[i];
             let manifest = slot.app.manifest();
             let cx = self.context(&slot.values);
-            (slot.id, short(&manifest), slot.app.page(&cx))
+            let page = slot.app.page(&cx);
+            PageInput {
+                id: slot.id,
+                title: page.title.clone().unwrap_or_else(|| short(&manifest)),
+                page,
+                unix_ms: cx.unix_ms,
+                utc_offset_ms: cx.utc_offset_ms,
+                scroll: self.apps.scroll,
+                edit: self.apps.edit,
+            }
         });
         AppsInput { tiles, page }
     }
@@ -220,6 +278,8 @@ impl App {
             return;
         }
         self.apps.open = Some(index);
+        self.apps.scroll = 0.0;
+        self.apps.edit = None;
         if self.apps.list[index].app.manifest().keyboard {
             self.take_keyboard();
         }
@@ -227,7 +287,26 @@ impl App {
         self.after_apps();
     }
 
-    /// The ‹: back to the row, or to the ribbon the page was opened from.
+    pub(super) fn add_apps(&mut self) {
+        self.close_menu();
+        self.open_settings_on(Some(StartPage::Apps));
+    }
+
+    /// The ‹ and Esc: the page's own back (an editor's Cancel) if it has one, else out of it.
+    pub(super) fn app_back(&mut self) {
+        self.leave_field();
+        match self.open_page().and_then(|p| p.back) {
+            Some(action) => self.app_press(action),
+            None => self.close_app(),
+        }
+    }
+
+    pub(super) fn open_page(&self) -> Option<Page> {
+        let slot = &self.apps.list[self.apps.open?];
+        Some(slot.app.page(&self.context(&slot.values)))
+    }
+
+    /// Back to the row, or to the ribbon the page was opened from.
     pub(super) fn close_app(&mut self) {
         let Some(i) = self.apps.open else {
             return;
@@ -269,6 +348,10 @@ impl App {
             return;
         };
         self.apps.from_ribbon = false;
+        self.apps.scroll = 0.0;
+        self.apps.edit = None;
+        self.apps.presses.selecting = false;
+        self.apps.drag = None;
         self.give_keyboard_back();
         catalog::after_page(&mut self.apps.list[i].app);
     }
@@ -287,13 +370,22 @@ impl App {
         let (true, Some(i)) = (self.page_types(), self.apps.open) else {
             return;
         };
+        if self.field_key(wparam.0 as u16) {
+            return;
+        }
         let ctrl = unsafe { GetKeyState(i32::from(VK_CONTROL.0)) } < 0;
         let key = match wparam.0 as u16 {
             k if k == VK_ESCAPE.0 => {
-                self.close_app();
-                self.close_menu();
+                if self.open_page().is_some_and(|p| p.back.is_some()) {
+                    self.app_back();
+                } else {
+                    self.close_app();
+                    self.close_menu();
+                }
                 return;
             }
+            k if k == VK_UP.0 => Key::Up,
+            k if k == VK_DOWN.0 => Key::Down,
             k if k == VK_RETURN.0 => Key::Enter,
             k if k == VK_BACK.0 => Key::Backspace,
             k if k == VK_DELETE.0 => Key::Delete,
@@ -313,6 +405,9 @@ impl App {
         let Some(c) = char::from_u32(wparam.0 as u32).filter(|c| !c.is_control()) else {
             return;
         };
+        if self.field_char(c) {
+            return;
+        }
         self.send_to(i, Event::Key(Key::Char(c)));
         self.after_apps();
     }
@@ -331,6 +426,17 @@ impl App {
         unsafe {
             let _ = SetForegroundWindow(self.island);
         }
+    }
+
+    /// `WM_ACTIVATE`: a press elsewhere took the keyboard from the island. A page that closes
+    /// when the cursor leaves closes at once, as the cursor is away; only a page that took the
+    /// keyboard hears it.
+    pub(super) fn on_keyboard_lost(&mut self) {
+        if self.pointer.inside || self.page_close_away().is_none() {
+            return;
+        }
+        self.close_app();
+        self.close_menu();
     }
 
     /// Only if the island still has it: a window the user went to keeps it.
@@ -414,6 +520,11 @@ impl App {
         });
     }
 
+    pub(super) fn app_event(&mut self, i: usize, event: Event) {
+        self.send_to(i, event);
+        self.after_apps();
+    }
+
     /// One event to one app, and what it asks for carried out. The caller redraws
     /// (`after_apps`).
     fn send_to(&mut self, i: usize, event: Event) {
@@ -450,7 +561,8 @@ impl App {
                         self.report(Fault::new(What::Copy, failed));
                     }
                 }
-                Effect::Notify(notice) => self.show_app_notice(notice),
+                Effect::Notify(notice) => self.show_app_notice(manifest.id, notice),
+                Effect::Withdraw { tag } => self.withdraw_app_notice(manifest.id, tag),
                 Effect::After { timer, ms } | Effect::Every { timer, ms } => {
                     let repeat = matches!(effect, Effect::Every { .. });
                     let now = self.now_ms();
@@ -464,18 +576,61 @@ impl App {
                 Effect::Fetch { tag, request } => self.fetch(manifest.id, tag, request),
                 Effect::Close if self.apps.open == Some(i) => self.end_page(),
                 Effect::Close => {}
-                // Built with its first app: a saved state (TASK_12, stage 4).
-                Effect::Save => journal::warn(tr!(
-                    "journal.app_later",
-                    id = manifest.id,
-                    effect = effect_name(&effect)
-                )),
+                Effect::Save => self.save_app(i),
+                // One sound plays at a time: a preview would silence a ring.
+                Effect::Preview(ring) if !self.app_ringing() => {
+                    crate::sound::preview(ring, self.settings.volume);
+                }
+                Effect::Preview(_) => {}
+                Effect::OpenSettings => {
+                    self.close_app();
+                    self.close_menu();
+                    self.open_settings_on(Some(StartPage::Apps));
+                }
             }
         }
     }
 
+    /// Written at once: an alarm the user just set must survive a crash a minute later.
+    fn save_app(&mut self, i: usize) {
+        let slot = &mut self.apps.list[i];
+        let Some(state) = slot.app.state() else {
+            return;
+        };
+        match persist::save_app_state(slot.id, &state) {
+            Ok(()) => slot.save_failing = false,
+            Err(failed) if !slot.save_failing => {
+                slot.save_failing = true;
+                let title = slot.app.manifest().title;
+                self.report(Fault::new(What::AppSave, failed).about(title));
+            }
+            Err(_) => {}
+        }
+    }
+
+    /// The computer woke up, or its clock or time zone changed: every app plans again.
+    pub(super) fn on_clock_changed(&mut self) {
+        for i in 0..self.apps.list.len() {
+            self.send_to(i, Event::Clock);
+        }
+        self.after_apps();
+    }
+
     /// After the apps changed: what they show outside their pages, then the picture.
     fn after_apps(&mut self) {
+        // A field the page no longer has lets the keyboard go; a page without a list is at its top.
+        if let Some(page) = self.open_page() {
+            if !page.body.has_list() {
+                self.apps.scroll = 0.0;
+            }
+            if self
+                .apps
+                .edit
+                .is_some_and(|e| !page.body.actions().contains(&e.action))
+            {
+                self.apps.edit = None;
+            }
+        }
         self.sync_live();
         self.render();
     }
@@ -488,8 +643,11 @@ fn effect_name(effect: &Effect) -> &'static str {
         Effect::After { .. } => "After",
         Effect::Every { .. } => "Every",
         Effect::Stop { .. } => "Stop",
+        Effect::Withdraw { .. } => "Withdraw",
         Effect::Fetch { .. } => "Fetch",
         Effect::Save => "Save",
         Effect::Close => "Close",
+        Effect::Preview(_) => "Preview",
+        Effect::OpenSettings => "OpenSettings",
     }
 }

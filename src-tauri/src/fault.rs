@@ -56,6 +56,7 @@ pub enum What {
     SettingsReset,
     SettingsSave,
     TimersSave,
+    AppSave,
     Sound,
     Microphone,
     Crashed,
@@ -69,7 +70,7 @@ pub enum What {
 }
 
 impl What {
-    pub const ALL: [What; 48] = [
+    pub const ALL: [What; 49] = [
         What::RecordStart,
         What::RecordBroken,
         What::RecordLost,
@@ -109,6 +110,7 @@ impl What {
         What::SettingsReset,
         What::SettingsSave,
         What::TimersSave,
+        What::AppSave,
         What::Sound,
         What::Microphone,
         What::Crashed,
@@ -185,6 +187,7 @@ impl What {
             Self::SettingsReset => "SET-RESET",
             Self::SettingsSave => "SET-SAVE",
             Self::TimersSave => "TIMERS-SAVE",
+            Self::AppSave => "APP-SAVE",
             Self::Sound => "SOUND",
             Self::Microphone => "MIC",
             Self::Crashed => "CRASH",
@@ -243,6 +246,7 @@ impl What {
             Self::SettingsReset => tr_for!(lang, "fault.title.settings_reset"),
             Self::SettingsSave => tr_for!(lang, "fault.title.settings_save"),
             Self::TimersSave => tr_for!(lang, "fault.title.timers_save"),
+            Self::AppSave => tr_for!(lang, "fault.title.app_save"),
             Self::Sound => tr_for!(lang, "fault.title.sound"),
             Self::Microphone => tr_for!(lang, "fault.title.microphone"),
             Self::Crashed => tr_for!(lang, "fault.title.crashed"),

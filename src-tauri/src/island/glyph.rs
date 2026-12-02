@@ -134,6 +134,15 @@ pub enum Glyph {
     Calculator,
     Siren,
     Warning,
+    Plus,
+    /// A countdown: a ring with a filled sector, the time that is left.
+    Sector,
+    AlarmClock,
+    Globe,
+    /// The clock app's tile.
+    ClockFace,
+    ChevronUp,
+    Flag,
     // Signs on an app's keys (`apps::ui::Symbol`), viewBox 20.
     Backspace,
 }
@@ -725,6 +734,73 @@ impl Glyph {
                 Circle(12.4, 14.4, 1.05),
             ],
             // The eye centres on the dome and base, not the thin rays, so those sit mid-box (4.0 to 16.2).
+            Self::Plus => &[Line(
+                &[
+                    Move(10.0, 4.0),
+                    To(10.0, 16.0),
+                    Move(4.0, 10.0),
+                    To(16.0, 10.0),
+                ],
+                2.2,
+            )],
+            Self::Sector => &[
+                Ring(10.0, 10.5, 6.8, 1.6),
+                Fill(&[
+                    Move(10.0, 10.5),
+                    To(10.0, 6.4),
+                    ArcCw(13.55, 12.55, 4.1),
+                    To(10.0, 10.5),
+                ]),
+            ],
+            Self::AlarmClock => &[
+                Ring(10.0, 10.8, 6.2, 1.6),
+                Line(
+                    &[
+                        Move(10.0, 7.8),
+                        To(10.0, 11.0),
+                        To(12.2, 12.4),
+                        Move(3.4, 5.4),
+                        To(5.8, 3.2),
+                        Move(16.6, 5.4),
+                        To(14.2, 3.2),
+                        Move(6.3, 16.0),
+                        To(5.1, 17.6),
+                        Move(13.7, 16.0),
+                        To(14.9, 17.6),
+                    ],
+                    1.6,
+                ),
+            ],
+            // The meridians are arcs of a wider circle: Direct2D's arc here is circular only.
+            Self::Globe => &[
+                Ring(10.0, 10.0, 7.0, 1.6),
+                Line(
+                    &[
+                        Move(10.0, 3.0),
+                        ArcCw(10.0, 17.0, 8.5),
+                        ArcCw(10.0, 3.0, 8.5),
+                        Move(3.0, 10.0),
+                        To(17.0, 10.0),
+                    ],
+                    1.6,
+                ),
+            ],
+            Self::ClockFace => &[
+                Ring(10.0, 10.0, 7.0, 1.7),
+                Line(&[Move(10.0, 6.0), To(10.0, 10.0), To(12.8, 11.8)], 1.7),
+            ],
+            Self::ChevronUp => &[Line(&[Move(4.5, 12.0), To(10.0, 6.5), To(15.5, 12.0)], 2.6)],
+            Self::Flag => &[
+                Line(&[Move(5.5, 17.5), To(5.5, 2.8)], 1.7),
+                Fill(&[
+                    Move(5.5, 3.2),
+                    To(15.8, 3.2),
+                    To(13.2, 6.9),
+                    To(15.8, 10.6),
+                    To(5.5, 10.6),
+                    To(5.5, 3.2),
+                ]),
+            ],
             Self::Siren => &[
                 Line(
                     &[
@@ -1056,7 +1132,7 @@ fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> D2D1_ROUNDED_RECT {
     }
 }
 
-fn polygon(factory: &ID2D1Factory, points: &[(f32, f32)]) -> Result<ID2D1PathGeometry> {
+pub(super) fn polygon(factory: &ID2D1Factory, points: &[(f32, f32)]) -> Result<ID2D1PathGeometry> {
     unsafe {
         let path = factory.CreatePathGeometry()?;
         let sink = path.Open()?;

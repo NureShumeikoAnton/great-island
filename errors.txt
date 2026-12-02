@@ -71,6 +71,7 @@ platform.rs — handing the file of a second start to the running island (WM_COP
 capture/adapters/grab.rs — screen capture via GDI (protected content, a locked screen; the screenshot: SHOT-TAKE, the scanner: SCAN-OPEN)
 capture/adapters/grab.rs — screen capture of a monitor in HDR mode via Windows.Graphics.Capture (no frame within a second, the resolution changed after the area was chosen, Windows older than 1803): falls back to GDI, with a line in the journal, the colors are then washed out
 capture/adapters/clipboard.rs — a picture, a file or text to the clipboard (the clipboard is held by another program)
+capture/adapters/clipboard.rs — text from the clipboard for a paste into an app's field (held by another program: nothing is pasted, nothing is said)
 files/adapters/shell.rs — finding Windows' Pictures, Videos and Downloads folders (now: the current folder; Downloads: not watched, journal)
 files/adapters/shell.rs — showing a file in Explorer (the file is gone: its folder opens; the folder is gone too: a notice), opening a file in its program (no program for the type; a download: FILE-OPEN)
 files/adapters/shell.rs — showing several downloaded files selected in one Explorer window (some are gone: the rest are selected; all gone: the folder opens; FOLDER-OPEN)
@@ -108,9 +109,12 @@ island/controls.rs — connecting the sound and microphone buttons to the defaul
 platform.rs — registering global keys (the combination is taken)
 platform.rs — reading and writing the registry: autostart, PrtSc in Snipping Tool (an organization policy forbids it)
 platform.rs — reading the Windows display-language list at start (the call fails or lists nothing: English is used and the island reports LANG)
+platform.rs — reading the country from Windows' "Country or region" at start, on a settings broadcast and when the settings window opens (the call fails, or an area like "Latin America" is chosen instead of a country: the apps of single countries are hidden; journal only, once until a read succeeds)
 platform.rs — monitor and scale information, the list of displays for the settings window (a monitor was unplugged between calls; a pinned monitor that is gone means the main one)
 platform.rs — detecting fullscreen mode
 persist.rs — reading and writing settings.json and timers.json (the file is damaged, no rights)
+apps/clock/adapters/zones.rs — Windows' time zones: the list and a zone's offset (no zone list: the settings find no city and world time shows none; a stored zone Windows no longer has is left out of the page), and the computer's own zone (unread: world time calls it "Here")
+persist.rs — writing an app's saved state, apps/<id>.json (no rights, disk full: APP-SAVE, said once until a save works; a file that doesn't read is no state)
 sound.rs — playing the reminder sound (no output device)
 
 == Control center ==

@@ -10,26 +10,26 @@
 
 use crate::gesture::{Dir, Edges};
 
+/// The ribbon's order: timers, player, then the apps' pages as they came. Priorities never reorder it, so swiping is predictable.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Activity {
     Timers,
     Player,
-    /// An app's page while something goes on in it (an air raid alert).
-    App,
+    /// A page an app shows while something goes on in it (an air raid alert, a running timer).
+    App(AppPage),
 }
 
-/// The ribbon order is fixed: priorities decide what is on screen but never reorder it, so swiping
-/// is predictable. Timers come first: they are the island's "home".
-pub const RIBBON: [Activity; 3] = [Activity::Timers, Activity::Player, Activity::App];
-
-impl Activity {
-    fn index(self) -> usize {
-        RIBBON.iter().position(|&a| a == self).unwrap_or(0)
-    }
+/// The stage only tells pages apart: what they show is the island's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AppPage {
+    pub app: &'static str,
+    pub tag: u16,
 }
 
 pub const REST_TIMERS: u8 = 10;
 pub const REST_PLAYING: u8 = 20;
+/// Something the user started in an app (a timer) shows at rest before the music.
+pub const REST_APP: u8 = 25;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Presence {
@@ -37,6 +37,15 @@ pub enum Presence {
     Rest(u8),
     /// In the ribbon, but reachable only by swipe: e.g. a paused player.
     SwipeOnly,
+    /// Out of the ribbon, but its page can still be shown: it stays while the cursor is on it
+    /// (a stopwatch reset from its keys).
+    Ended,
+}
+
+impl Presence {
+    fn in_ribbon(self) -> bool {
+        matches!(self, Self::Rest(_) | Self::SwipeOnly)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +98,11 @@ pub enum NoticeKind {
     /// An app's news (`apps::Notice`) the user must not miss: it passes Do Not Disturb.
     AppUrgent,
     AppNews,
+    /// An app's notice that rings until one of its keys is pressed (an alarm clock).
+    AppRinging,
+    /// The same for what is not urgent (a timer that ran out): it rings by the usual rules, and
+    /// in Do Not Disturb it shows silently.
+    AppDue,
 }
 
 impl NoticeKind {
@@ -124,14 +138,20 @@ impl NoticeKind {
             | Self::DeviceLow
             | Self::AudioSwitch
             | Self::AppUrgent
-            | Self::AppNews => None,
+            | Self::AppNews
+            | Self::AppRinging
+            | Self::AppDue => None,
         }
     }
 
     fn priority(self) -> u8 {
         match self {
             // An air raid alert goes before a reminder: the reminder waits a few seconds.
+            // The user set it to ring: before an air raid alert, which stays up for minutes.
+            Self::AppRinging => 102,
             Self::AppUrgent => 101,
+            // The user's own timer: before ordinary news, after a reminder and the alerts.
+            Self::AppDue => 63,
             Self::Alert => 100,
             // Right after a reminder: the computer is about to go off.
             Self::CriticalCharge => 95,
@@ -179,7 +199,9 @@ impl NoticeKind {
             | Self::Countdown
             | Self::Recording
             | Self::UpdateChecking
-            | Self::Downloading => None,
+            | Self::Downloading
+            | Self::AppRinging
+            | Self::AppDue => None,
             Self::UpdateDone => Some(3000),
             Self::UpdateAnswer => Some(5000),
             Self::AlertDone => Some(1500),
@@ -227,7 +249,9 @@ impl NoticeKind {
             // Still coming when the way is clear.
             | Self::Downloading
             // Still true when the way is clear: an alert lasts long.
-            | Self::AppUrgent => None,
+            | Self::AppUrgent
+            | Self::AppRinging
+            | Self::AppDue => None,
             Self::AppNews => Some(60_000),
             // Nobody wants "checking" or "up to date" after the moment has passed.
             Self::UpdateChecking => Some(500),
@@ -247,7 +271,7 @@ impl NoticeKind {
     pub fn is_priority(self) -> bool {
         matches!(
             self,
-            Self::Alert | Self::Failure | Self::CriticalCharge | Self::AppUrgent
+            Self::Alert | Self::Failure | Self::CriticalCharge | Self::AppUrgent | Self::AppRinging
         )
     }
 
@@ -288,7 +312,13 @@ impl NoticeKind {
     fn swipeable(self) -> bool {
         !matches!(
             self,
-            Self::Alert | Self::Shutter | Self::Shot | Self::Countdown | Self::Clip
+            Self::Alert
+                | Self::Shutter
+                | Self::Shot
+                | Self::Countdown
+                | Self::Clip
+                | Self::AppRinging
+                | Self::AppDue
         )
     }
 
@@ -335,8 +365,13 @@ struct Notice {
 }
 
 pub struct Stage {
-    presence: [Presence; RIBBON.len()],
+    /// In the ribbon's order. The timers and the player are always here; an app's page only
+    /// while it is in the ribbon or kept under the cursor.
+    ribbon: Vec<(Activity, Presence)>,
     manual: Option<Activity>,
+    /// The page the cursor is on, kept after it stopped showing at rest or left the ribbon: the
+    /// island doesn't change under the cursor. Until the cursor leaves or the user swipes.
+    linger: Option<Activity>,
     notices: Vec<Notice>,
     held: bool,
     sheet: Option<Sheet>,
@@ -353,11 +388,13 @@ impl Default for Stage {
 
 impl Stage {
     pub fn new() -> Self {
-        let mut presence = [Presence::Absent; RIBBON.len()];
-        presence[Activity::Timers.index()] = Presence::Rest(REST_TIMERS);
         Self {
-            presence,
+            ribbon: vec![
+                (Activity::Timers, Presence::Rest(REST_TIMERS)),
+                (Activity::Player, Presence::Absent),
+            ],
             manual: None,
+            linger: None,
             notices: Vec::new(),
             held: false,
             sheet: None,
@@ -376,13 +413,40 @@ impl Stage {
     }
 
     pub fn presence(&self, activity: Activity) -> Presence {
-        self.presence[activity.index()]
+        self.ribbon
+            .iter()
+            .find(|(a, _)| *a == activity)
+            .map_or(Presence::Absent, |(_, p)| *p)
+    }
+
+    pub fn app_pages(&self) -> impl Iterator<Item = AppPage> + '_ {
+        self.order().filter_map(|a| match a {
+            Activity::App(page) => Some(page),
+            _ => None,
+        })
+    }
+
+    fn order(&self) -> impl Iterator<Item = Activity> + '_ {
+        self.ribbon.iter().map(|(a, _)| *a)
     }
 
     /// All state-changing methods return true if what is on screen changed.
     pub fn set_presence(&mut self, activity: Activity, presence: Presence, now: u64) -> bool {
-        self.presence[activity.index()] = presence;
-        if presence == Presence::Absent {
+        let under_cursor = self.held
+            && self.sheet.is_none()
+            && self.shown.notice.is_none()
+            && self.shown.activity == activity;
+        match self.ribbon.iter_mut().find(|(a, _)| *a == activity) {
+            Some(entry) => entry.1 = presence,
+            None if presence.in_ribbon() => self.ribbon.push((activity, presence)),
+            None => {}
+        }
+        match presence {
+            Presence::SwipeOnly | Presence::Ended if under_cursor => self.linger = Some(activity),
+            Presence::Absent if self.linger == Some(activity) => self.linger = None,
+            _ => {}
+        }
+        if !presence.in_ribbon() {
             self.notices.retain(|n| n.kind.activity() != Some(activity));
         }
         self.settle(now)
@@ -424,6 +488,9 @@ impl Stage {
 
     pub fn hold(&mut self, held: bool, now: u64) -> bool {
         self.held = held;
+        if !held {
+            self.linger = None;
+        }
         self.settle(now)
     }
 
@@ -462,16 +529,20 @@ impl Stage {
     }
 
     pub fn neighbor(&self, dir: Dir) -> Option<Activity> {
-        let i = self.shown.activity.index();
-        let present = |a: &&Activity| self.presence(**a) != Presence::Absent;
+        let order: Vec<Activity> = self.order().collect();
+        let i = order
+            .iter()
+            .position(|&a| a == self.shown.activity)
+            .unwrap_or(0);
+        let present = |a: &&Activity| self.present(**a);
         match dir {
-            Dir::Prev => RIBBON[..i].iter().rev().find(present).copied(),
-            Dir::Next => RIBBON[i + 1..].iter().find(present).copied(),
+            Dir::Prev => order[..i].iter().rev().find(present).copied(),
+            Dir::Next => order[i + 1..].iter().find(present).copied(),
         }
     }
 
     pub fn ribbon_position(&self) -> (usize, usize) {
-        let present: Vec<Activity> = RIBBON.into_iter().filter(|&a| self.present(a)).collect();
+        let present: Vec<Activity> = self.order().filter(|&a| self.present(a)).collect();
         let current = present
             .iter()
             .position(|&a| a == self.shown.activity)
@@ -542,6 +613,7 @@ impl Stage {
             self.notices.retain(|n| n.id != shown.id);
         }
         self.manual = Some(target);
+        self.linger = None;
         self.settle(now)
     }
 
@@ -566,14 +638,14 @@ impl Stage {
     }
 
     fn present(&self, activity: Activity) -> bool {
-        self.presence(activity) != Presence::Absent
+        self.presence(activity).in_ribbon() || self.linger == Some(activity)
     }
 
     /// Background without a manual choice: the highest rest priority, on a tie the one further left in the ribbon.
     fn auto_rest(&self) -> Activity {
         let mut best = (Activity::Timers, 0u8);
-        for &a in &RIBBON {
-            if let Presence::Rest(p) = self.presence(a)
+        for &(a, presence) in &self.ribbon {
+            if let Presence::Rest(p) = presence
                 && p > best.1
             {
                 best = (a, p);
@@ -583,6 +655,12 @@ impl Stage {
     }
 
     fn settle(&mut self, now: u64) -> bool {
+        // An app's page that left the ribbon and isn't kept under the cursor gives up its place:
+        // if it comes again, it comes at the end.
+        let linger = self.linger;
+        self.ribbon.retain(|&(a, p)| {
+            matches!(a, Activity::Timers | Activity::Player) || p.in_ribbon() || linger == Some(a)
+        });
         let top = self.shown.notice.map(|n| n.id);
         let held = self.held;
         self.notices.retain(|n| match n.shown_at {
@@ -598,14 +676,15 @@ impl Stage {
             self.manual = None;
         }
 
-        let background = self.manual.unwrap_or_else(|| self.auto_rest());
-        let presence = self.presence;
+        let background = self
+            .linger
+            .or(self.manual)
+            .unwrap_or_else(|| self.auto_rest());
+        let present: Vec<Activity> = self.order().filter(|&a| self.present(a)).collect();
         let sheet = self.sheet.is_some();
         // While a sheet is open only a priority notice can break through.
         let visible = |n: &&mut Notice| {
-            n.kind
-                .activity()
-                .is_none_or(|a| presence[a.index()] != Presence::Absent)
+            n.kind.activity().is_none_or(|a| present.contains(&a))
                 && (!sheet || n.kind.is_priority())
         };
         let top = self.notices.iter_mut().filter(visible).max_by(|a, b| {
@@ -653,6 +732,12 @@ mod tests {
 
     fn playing(s: &mut Stage, now: u64) {
         s.set_presence(Player, Presence::Rest(REST_PLAYING), now);
+    }
+
+    /// 0: an air raid alert, 1: a timer, 2: a stopwatch.
+    fn page(tag: u16) -> Activity {
+        let app = if tag == 0 { "air_alarm" } else { "clock" };
+        Activity::App(AppPage { app, tag })
     }
 
     #[test]
@@ -708,6 +793,55 @@ mod tests {
         assert_eq!(s.shown().sheet, Some(Sheet::Controls));
         assert!(s.close_sheet(20));
         assert_eq!(s.shown().sheet, None);
+    }
+
+    #[test]
+    fn a_ringing_notice_stays_until_answered_and_comes_through_everything() {
+        let mut s = Stage::new();
+        s.set_quiet(true, 0);
+        s.open_sheet(Sheet::Apps, 0);
+        s.post(NoticeKind::AppUrgent, 0);
+        assert!(s.post(NoticeKind::AppRinging, 10));
+        let shown = s.shown();
+        assert_eq!(shown.notice.map(|n| n.kind), Some(NoticeKind::AppRinging));
+        assert_eq!(shown.sheet, None, "a priority notice closes the sheet");
+        assert!(!s.step(Dir::Next, 20), "only its keys take it away");
+        assert!(!s.tick(3_600_000));
+        assert!(s.end(NoticeKind::AppRinging, 3_600_001));
+        assert_eq!(
+            s.shown().notice,
+            None,
+            "the alert's ten seconds ran out meanwhile"
+        );
+    }
+
+    #[test]
+    fn a_timer_s_end_waits_behind_a_reminder_and_shows_in_do_not_disturb() {
+        let mut s = Stage::new();
+        s.set_quiet(true, 0);
+        assert!(s.post(NoticeKind::AppDue, 0));
+        s.post(NoticeKind::AppUrgent, 10);
+        assert_eq!(
+            s.shown().notice.map(|n| n.kind),
+            Some(NoticeKind::AppUrgent)
+        );
+        s.tick(60_000);
+        assert_eq!(
+            s.shown().notice.map(|n| n.kind),
+            Some(NoticeKind::AppDue),
+            "still there after the alert's seconds"
+        );
+        assert!(!NoticeKind::AppDue.is_priority());
+    }
+
+    #[test]
+    fn an_app_s_page_at_rest_goes_before_the_music() {
+        let mut s = Stage::new();
+        playing(&mut s, 0);
+        assert_eq!(s.shown().activity, Activity::Player);
+        s.set_presence(page(1), Presence::Rest(REST_APP), 10);
+        assert_eq!(s.shown().activity, page(1));
+        assert_eq!(s.ribbon_position(), (3, 2));
     }
 
     #[test]
@@ -1175,5 +1309,126 @@ mod tests {
         assert_eq!(kind(&s), Some(CriticalCharge));
         s.tick(10_100);
         assert_eq!(kind(&s), None);
+    }
+
+    #[test]
+    fn a_page_that_stops_resting_stays_under_the_cursor() {
+        let mut s = Stage::new();
+        s.set_presence(page(0), Presence::Rest(REST_APP), 0);
+        assert_eq!(s.shown().activity, page(0));
+        s.hold(true, 10);
+        s.set_presence(page(0), Presence::SwipeOnly, 20);
+        assert_eq!(s.shown().activity, page(0), "a stopwatch paused");
+        s.hold(false, 30);
+        assert_eq!(s.shown().activity, Activity::Timers, "the cursor left");
+    }
+
+    #[test]
+    fn a_page_that_ended_under_the_cursor_stays_in_the_ribbon_until_it_leaves() {
+        let mut s = Stage::new();
+        s.set_presence(page(1), Presence::Rest(REST_APP), 0);
+        s.hold(true, 10);
+        s.set_presence(page(1), Presence::Ended, 20);
+        assert_eq!(s.shown().activity, page(1), "a stopwatch reset");
+        assert_eq!(s.ribbon_position(), (2, 1), "its dot stays");
+        s.set_presence(page(1), Presence::Rest(REST_APP), 30);
+        s.set_presence(page(1), Presence::Ended, 40);
+        s.hold(false, 50);
+        assert_eq!(s.shown().activity, Activity::Timers);
+        assert_eq!(s.ribbon_position(), (1, 0));
+        s.hold(true, 60);
+        assert_eq!(s.shown().activity, Activity::Timers, "it doesn't come back");
+    }
+
+    #[test]
+    fn a_page_kept_under_the_cursor_is_swiped_away_like_any() {
+        let mut s = Stage::new();
+        playing(&mut s, 0);
+        s.set_presence(page(0), Presence::Rest(REST_APP), 0);
+        s.hold(true, 10);
+        s.set_presence(page(0), Presence::SwipeOnly, 20);
+        assert!(s.step(Dir::Prev, 30));
+        assert_eq!(s.shown().activity, Player);
+        s.step(Dir::Next, 40);
+        assert_eq!(s.shown().activity, page(0));
+        assert!(
+            s.step(Dir::Prev, 50),
+            "the paused page doesn't hold the swipe"
+        );
+        assert_eq!(s.shown().activity, Player);
+    }
+
+    #[test]
+    fn a_page_that_ended_away_from_the_cursor_leaves_at_once() {
+        let mut s = Stage::new();
+        s.set_presence(page(0), Presence::Rest(REST_APP), 0);
+        s.set_presence(page(0), Presence::Ended, 10);
+        assert_eq!(s.shown().activity, Activity::Timers);
+        assert_eq!(s.neighbor(Dir::Next), None);
+    }
+
+    fn order(s: &mut Stage, now: u64) -> Vec<Activity> {
+        s.manual = Some(Timers);
+        s.settle(now);
+        let mut seen = vec![s.shown().activity];
+        while s.step(Dir::Next, now) {
+            seen.push(s.shown().activity);
+        }
+        seen
+    }
+
+    #[test]
+    fn an_app_s_page_comes_at_the_end_and_keeps_its_place() {
+        let mut s = Stage::new();
+        playing(&mut s, 0);
+        s.set_presence(page(1), Presence::Rest(REST_APP), 0);
+        s.set_presence(page(2), Presence::SwipeOnly, 10);
+        s.set_presence(page(0), Presence::SwipeOnly, 20);
+        assert_eq!(
+            order(&mut s, 30),
+            [Timers, Player, page(1), page(2), page(0)],
+            "an alert that came last is last, whatever the apps' order"
+        );
+        s.set_presence(page(1), Presence::Ended, 40);
+        s.set_presence(page(1), Presence::Rest(REST_APP), 50);
+        assert_eq!(
+            order(&mut s, 60),
+            [Timers, Player, page(2), page(0), page(1)],
+            "a timer reset and started again comes at the end"
+        );
+    }
+
+    #[test]
+    fn a_page_that_comes_or_goes_leaves_the_others_where_they_are() {
+        let mut s = Stage::new();
+        s.set_presence(page(2), Presence::SwipeOnly, 0);
+        s.step(Dir::Next, 10);
+        assert_eq!(s.shown().activity, page(2), "a paused stopwatch, swiped to");
+        s.set_presence(page(0), Presence::SwipeOnly, 20);
+        assert_eq!(s.shown().activity, page(2));
+        s.set_presence(page(0), Presence::Absent, 30);
+        assert_eq!(s.shown().activity, page(2));
+        assert_eq!(s.ribbon_position(), (2, 1));
+    }
+
+    #[test]
+    fn a_page_started_again_under_the_cursor_keeps_its_place() {
+        let mut s = Stage::new();
+        s.set_presence(page(1), Presence::Rest(REST_APP), 0);
+        s.set_presence(page(2), Presence::SwipeOnly, 0);
+        s.hold(true, 10);
+        s.set_presence(page(1), Presence::Ended, 20);
+        s.set_presence(page(1), Presence::Rest(REST_APP), 30);
+        s.hold(false, 40);
+        assert_eq!(order(&mut s, 50), [Timers, page(1), page(2)]);
+    }
+
+    #[test]
+    fn the_ribbon_takes_any_number_of_pages() {
+        let mut s = Stage::new();
+        for tag in 0..8 {
+            s.set_presence(page(tag), Presence::SwipeOnly, 0);
+        }
+        assert_eq!(s.ribbon_position(), (9, 0));
     }
 }

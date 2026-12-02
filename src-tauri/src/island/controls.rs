@@ -175,15 +175,16 @@ impl App {
     }
 
     /// The cursor left: an open menu, or the apps' row, closes after a moment. An app's page
-    /// stays.
+    /// stays, or closes after the app's own while (`Manifest::close_away_ms`).
     pub(super) fn close_menu_soon(&self) {
-        let closes = match self.stage.shown().sheet {
-            Some(Sheet::Controls) => true,
-            Some(Sheet::Apps) => !self.app_open(),
-            None => false,
+        let after = match self.stage.shown().sheet {
+            Some(Sheet::Controls) => Some(MENU_CLOSE_MS),
+            Some(Sheet::Apps) if self.app_open() => self.page_close_away(),
+            Some(Sheet::Apps) => Some(MENU_CLOSE_MS),
+            None => None,
         };
-        if closes {
-            self.set_timer(timers::MENU, MENU_CLOSE_MS);
+        if let Some(ms) = after {
+            self.set_timer(timers::MENU, ms);
         }
     }
 

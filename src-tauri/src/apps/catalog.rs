@@ -1,15 +1,31 @@
-//! Every app the island has, in the launcher's order, and which of them are on.
+//! Every app the island has, in the launcher's order, which of them the user's country gets,
+//! and which of those are on.
 
-use super::{Applet, Lifetime, alarm::Alarm, calculator::Calculator, prefs, prefs::AppPrefs};
+use super::{
+    Applet, Lifetime, alarm::Alarm, calculator::Calculator, clock::Clock, prefs, prefs::AppPrefs,
+};
+use crate::region::Region;
 
 pub fn all() -> Vec<Box<dyn Applet>> {
-    vec![Box::new(Calculator::default()), Box::new(Alarm::default())]
+    vec![
+        Box::new(Calculator::default()),
+        Box::new(Alarm::default()),
+        Box::new(Clock::default()),
+    ]
 }
 
-/// The apps the user has on, in the launcher's order. One that is off is not created at all:
-/// it gets no events, keeps no timers and reaches nothing.
-pub fn on(prefs: &AppPrefs) -> Vec<Box<dyn Applet>> {
+/// The apps offered in the user's country: the settings window lists these.
+pub fn here(region: Region) -> Vec<Box<dyn Applet>> {
     all()
+        .into_iter()
+        .filter(|app| app.manifest().regions.offers(region))
+        .collect()
+}
+
+/// The apps the user has on, in the launcher's order. One that is off, or not offered in the
+/// country, is not created at all: it gets no events, keeps no timers and reaches nothing.
+pub fn on(prefs: &AppPrefs, region: Region) -> Vec<Box<dyn Applet>> {
+    here(region)
         .into_iter()
         .filter(|app| {
             let m = app.manifest();
@@ -70,7 +86,7 @@ mod tests {
             let m = app.manifest();
             let values = Values::resolve(&m.fields, None);
             let page = app.page(&Context::bare(&values));
-            let actions = page.actions();
+            let actions = page.body.actions();
             let distinct: BTreeSet<u16> = actions.iter().map(|a| a.0).collect();
             assert_eq!(distinct.len(), actions.len(), "{}", m.id);
         }
@@ -89,17 +105,45 @@ mod tests {
         assert_eq!(app.page(&cx), fresh);
     }
 
-    #[test]
-    fn an_app_switched_off_is_not_created() {
+    fn ids(apps: &[Box<dyn Applet>]) -> Vec<&'static str> {
+        apps.iter().map(|a| a.manifest().id).collect()
+    }
+
+    fn switched(id: &str, on: bool) -> AppPrefs {
         let mut prefs = AppPrefs::new();
-        assert!(on(&prefs).iter().any(|a| a.manifest().id == "calculator"));
         prefs.insert(
-            "calculator".into(),
+            id.into(),
             prefs::Prefs {
-                on: Some(false),
+                on: Some(on),
                 ..Default::default()
             },
         );
-        assert!(!on(&prefs).iter().any(|a| a.manifest().id == "calculator"));
+        prefs
+    }
+
+    #[test]
+    fn an_app_switched_off_is_not_created() {
+        assert!(ids(&on(&AppPrefs::new(), Region::UNKNOWN)).contains(&"calculator"));
+        let off = switched("calculator", false);
+        assert!(!ids(&on(&off, Region::UNKNOWN)).contains(&"calculator"));
+    }
+
+    #[test]
+    fn air_raid_alerts_are_offered_only_in_ukraine() {
+        let ua = Region::parse("UA");
+        let us = Region::parse("US");
+        assert!(ids(&here(ua)).contains(&"air_alarm"));
+        assert!(!ids(&here(us)).contains(&"air_alarm"));
+        assert!(ids(&here(us)).contains(&"calculator"));
+        let alarm_on = switched("air_alarm", true);
+        assert!(ids(&on(&alarm_on, ua)).contains(&"air_alarm"));
+        assert!(!ids(&on(&alarm_on, us)).contains(&"air_alarm"));
+    }
+
+    #[test]
+    fn a_country_the_island_cant_tell_gets_no_country_s_app() {
+        let unknown = ids(&here(Region::UNKNOWN));
+        assert!(unknown.contains(&"calculator"));
+        assert!(!unknown.contains(&"air_alarm"));
     }
 }

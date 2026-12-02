@@ -136,6 +136,13 @@ const PATHS = {
       <path d="m20 20-3.5-3.5" />
     </>
   ),
+  // The island's tile draws the same clock (`island/glyph.rs`).
+  clock: (
+    <>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M12 7.2V12l3.4 2.2" />
+    </>
+  ),
   // The island's tile draws the same calculator (`island/glyph.rs`).
   calculator: (
     <>

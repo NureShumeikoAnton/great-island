@@ -2,40 +2,80 @@
 //! `apps.rs`).
 //!
 //! 1. A notice: urgent (`NoticeKind::AppUrgent`: it passes Do Not Disturb and goes before a
-//!    reminder) or ordinary (`AppNews`). A newer one of the same kind takes the shown one's
-//!    place. Its sound plays only if the notice got onto the stage; one marked
-//!    `over_fullscreen` shows over a fullscreen app whatever the island's fullscreen setting.
-//! 2. "Service connected": the island's own notice when the user turns a connector on.
-//! 3. While an app has something going on, it is a page of the ribbon (`Activity::App`), reached
-//!    by a swipe; a press on it opens the app's page. Its badge is a grey sign on the collapsed
-//!    island, next to the moon.
+//!    reminder), ordinary (`AppNews`), or ringing: its sound loops and it stays until one of
+//!    its keys is pressed or the app withdraws it. An urgent ring (`AppRinging`, an alarm clock)
+//!    goes before everything and through Do Not Disturb; another (`AppDue`, a timer that ran
+//!    out) follows the usual rules and shows silently in Do Not Disturb. A newer one of the same kind
+//!    takes the shown one's place. Its sound plays only if the notice got onto the stage; one
+//!    marked `over_fullscreen` shows over a fullscreen app whatever the island's setting.
+//! 2. A key of a notice takes the notice away and comes to its app as a press.
+//! 3. "Service connected": the island's own notice when the user turns a connector on.
+//! 4. While an app has something going on, it has pages in the ribbon (`Activity::App`, known
+//!    by the app's name for each). The island only tells the ribbon what each page is now; the
+//!    ribbon puts a new one at the end. One the user started (a timer) shows at rest; the rest
+//!    are reached by a swipe; one where nothing goes on any more stays only while the cursor is
+//!    on it (`Presence::Ended`). A press on one opens the app's page and tells the app which it
+//!    was; its keys (a timer's Pause) come to the app with the page closed. Its badge is a grey
+//!    sign on the collapsed island, next to the moon.
 
 use super::App;
 use crate::{
-    apps::{Chime, Icon, Manifest, Notice, Ribbon, ui::Symbol, ui::Tint},
+    apps::{Chime, Event, Icon, Manifest, Notice, Reach, Ribbon, ui::Action, ui::Symbol, ui::Tint},
+    control::ControlId,
     lang::tr,
     sound,
-    stage::{Activity, NoticeKind, Presence, Sheet},
+    stage::{Activity, AppPage, NoticeKind, Presence, REST_APP, Sheet},
 };
 
 #[derive(Default)]
 pub(super) struct AppNews {
-    urgent: Option<Notice>,
-    news: Option<Notice>,
+    urgent: Option<Posted>,
+    news: Option<Posted>,
+    ringing: Option<Posted>,
+    due: Option<Posted>,
+    /// A ring loops: it stops when its notice leaves the stage.
+    sounding: bool,
 }
 
+struct Posted {
+    app: &'static str,
+    notice: Notice,
+}
+
+const KINDS: [NoticeKind; 4] = [
+    NoticeKind::AppRinging,
+    NoticeKind::AppDue,
+    NoticeKind::AppUrgent,
+    NoticeKind::AppNews,
+];
+
 impl AppNews {
-    fn slot(&mut self, kind: NoticeKind) -> &mut Option<Notice> {
-        if kind == NoticeKind::AppUrgent {
-            &mut self.urgent
-        } else {
-            &mut self.news
+    fn slot(&mut self, kind: NoticeKind) -> &mut Option<Posted> {
+        match kind {
+            NoticeKind::AppRinging => &mut self.ringing,
+            NoticeKind::AppDue => &mut self.due,
+            NoticeKind::AppUrgent => &mut self.urgent,
+            _ => &mut self.news,
+        }
+    }
+
+    fn get(&self, kind: NoticeKind) -> Option<&Posted> {
+        match kind {
+            NoticeKind::AppRinging => self.ringing.as_ref(),
+            NoticeKind::AppDue => self.due.as_ref(),
+            NoticeKind::AppUrgent => self.urgent.as_ref(),
+            NoticeKind::AppNews => self.news.as_ref(),
+            _ => None,
         }
     }
 }
 
 fn kind_of(notice: &Notice) -> NoticeKind {
-    if notice.urgent {
+    if notice.ring.is_some() && notice.urgent {
+        NoticeKind::AppRinging
+    } else if notice.ring.is_some() {
+        NoticeKind::AppDue
+    } else if notice.urgent {
         NoticeKind::AppUrgent
     } else {
         NoticeKind::AppNews
@@ -51,82 +91,169 @@ fn cue(chime: Chime) -> sound::Cue {
 }
 
 impl App {
-    pub(super) fn show_app_notice(&mut self, notice: Notice) {
+    pub(super) fn show_app_notice(&mut self, app: &'static str, notice: Notice) {
         let kind = kind_of(&notice);
-        let chime = notice.sound;
-        *self.app_news.slot(kind) = Some(notice);
+        let (chime, ring) = (notice.sound, notice.ring);
+        *self.app_news.slot(kind) = Some(Posted { app, notice });
         let now = self.now_ms();
         self.stage.post(kind, now);
-        if self.stage.has(kind)
-            && let Some(chime) = chime
-        {
-            sound::cue(cue(chime), self.settings.volume);
+        // Only what passes Do Not Disturb rings in it; a timer's end shows there silently.
+        let quiet = self.controls.is_on(ControlId::DoNotDisturb) && kind == NoticeKind::AppDue;
+        if self.stage.has(kind) && !quiet {
+            if let Some(ring) = ring {
+                sound::ring(ring, self.settings.volume);
+                self.app_news.sounding = true;
+            } else if let Some(chime) = chime {
+                sound::cue(cue(chime), self.settings.volume);
+            }
         }
         // A newer notice of a shown kind keeps the stage as it is: the content still changed.
         self.after_stage(true);
     }
 
+    pub(super) fn withdraw_app_notice(&mut self, app: &'static str, tag: u16) {
+        let mut changed = false;
+        for kind in KINDS {
+            if self
+                .app_news
+                .get(kind)
+                .is_some_and(|p| p.app == app && p.notice.tag == tag)
+            {
+                *self.app_news.slot(kind) = None;
+                let now = self.now_ms();
+                changed |= self.stage.end(kind, now);
+            }
+        }
+        self.after_stage(changed);
+    }
+
+    /// A key under the shown notice: the notice goes, its app hears the press.
+    pub(super) fn press_notice_key(&mut self, action: Action) {
+        let Some(kind) = self.stage.shown().notice.map(|n| n.kind) else {
+            return;
+        };
+        let Some(app) = self.app_news.get(kind).map(|p| p.app) else {
+            return;
+        };
+        *self.app_news.slot(kind) = None;
+        let now = self.now_ms();
+        let changed = self.stage.end(kind, now);
+        self.after_stage(changed);
+        if let Some(i) = self.apps.list.iter().position(|s| s.id == app) {
+            self.app_event(i, Event::Press(action));
+        }
+    }
+
     pub(super) fn show_connected(&mut self, manifest: &Manifest) {
-        self.show_app_notice(Notice {
-            symbol: Symbol::Check,
-            tint: Tint::Clear,
-            title: tr!("apps.connected").into(),
+        let notice = Notice {
             text: manifest.title.clone(),
-            sound: None,
-            urgent: false,
-            over_fullscreen: false,
-        });
+            ..Notice::new(Symbol::Check, Tint::Clear, tr!("apps.connected"))
+        };
+        self.show_app_notice(manifest.id, notice);
     }
 
     pub(super) fn app_notice(&self) -> Option<&Notice> {
-        match self.stage.shown().notice?.kind {
-            NoticeKind::AppUrgent => self.app_news.urgent.as_ref(),
-            NoticeKind::AppNews => self.app_news.news.as_ref(),
-            _ => None,
-        }
+        let kind = self.stage.shown().notice?.kind;
+        self.app_news.get(kind).map(|p| &p.notice)
     }
 
     pub(super) fn app_notice_over_fullscreen(&self) -> bool {
         self.app_notice().is_some_and(|n| n.over_fullscreen)
     }
 
-    /// After the stage changed: a notice that left it is forgotten.
+    /// After the stage changed: a notice that left it is forgotten, and its ring stops.
     pub(super) fn sync_app_news(&mut self) {
-        for kind in [NoticeKind::AppUrgent, NoticeKind::AppNews] {
+        for kind in KINDS {
             if !self.stage.has(kind) {
                 *self.app_news.slot(kind) = None;
             }
         }
+        let rings = self.app_news.ringing.is_some() || self.app_news.due.is_some();
+        if !rings && std::mem::take(&mut self.app_news.sounding) {
+            sound::silence();
+        }
     }
 
-    /// The first app with a page of the ribbon, by its place in the list.
-    pub(super) fn ribbon(&self) -> Option<(usize, &Ribbon)> {
-        self.apps
-            .list
+    fn ribbons(&self) -> impl Iterator<Item = (AppPage, &Ribbon)> {
+        self.apps.list.iter().flat_map(|s| {
+            s.live.iter().flat_map(move |l| {
+                l.ribbons.iter().map(move |r| {
+                    let page = AppPage {
+                        app: s.id,
+                        tag: r.tag,
+                    };
+                    (page, r)
+                })
+            })
+        })
+    }
+
+    /// The page and its app's place in the list.
+    pub(super) fn ribbon(&self, page: AppPage) -> Option<(usize, &Ribbon)> {
+        let i = self.apps.list.iter().position(|s| s.id == page.app)?;
+        let live = self.apps.list[i].live.as_ref()?;
+        live.ribbons
             .iter()
-            .enumerate()
-            .find_map(|(i, s)| Some((i, s.live.as_ref()?.ribbon.as_ref()?)))
+            .find(|r| r.tag == page.tag)
+            .map(|r| (i, r))
     }
 
     pub(super) fn app_badge(&self) -> Option<Icon> {
         self.apps.list.iter().find_map(|s| s.live.as_ref()?.badge)
     }
 
+    /// Tells the ribbon what each app's page is now; where it goes is the ribbon's call.
     pub(super) fn sync_live(&mut self) {
-        let presence = if self.ribbon().is_some() {
-            Presence::SwipeOnly
-        } else {
-            Presence::Absent
-        };
-        if self.stage.presence(Activity::App) != presence {
-            let now = self.now_ms();
-            let changed = self.stage.set_presence(Activity::App, presence, now);
+        let mut wanted: Vec<(Activity, Presence)> = self
+            .ribbons()
+            .map(|(page, r)| {
+                let presence = match r.reach {
+                    Reach::Rest => Presence::Rest(REST_APP),
+                    Reach::Swipe => Presence::SwipeOnly,
+                    Reach::Ended => Presence::Ended,
+                };
+                (Activity::App(page), presence)
+            })
+            .collect();
+        // A page no app gives any more (an alert that ended, an app turned off) leaves.
+        let gone: Vec<(Activity, Presence)> = self
+            .stage
+            .app_pages()
+            .filter(|&page| !wanted.iter().any(|(a, _)| *a == Activity::App(page)))
+            .map(|page| (Activity::App(page), Presence::Absent))
+            .collect();
+        wanted.extend(gone);
+        let now = self.now_ms();
+        let mut changed = false;
+        for (activity, presence) in wanted {
+            if self.stage.presence(activity) != presence {
+                changed |= self.stage.set_presence(activity, presence, now);
+            }
+        }
+        if changed {
             self.after_stage(changed);
         }
     }
 
+    pub(super) fn app_ringing(&self) -> bool {
+        self.app_news.sounding
+    }
+
+    /// A key on the app's page of the ribbon: the app hears it with its page closed.
+    pub(super) fn press_ribbon_key(&mut self, action: Action) {
+        let Activity::App(page) = self.stage.shown().activity else {
+            return;
+        };
+        if let Some((i, _)) = self.ribbon(page) {
+            self.app_event(i, Event::Press(action));
+        }
+    }
+
     pub(super) fn open_ribbon_app(&mut self) {
-        let Some((i, _)) = self.ribbon() else {
+        let Activity::App(page) = self.stage.shown().activity else {
+            return;
+        };
+        let Some((i, action)) = self.ribbon(page).map(|(i, r)| (i, r.action)) else {
             return;
         };
         let now = self.now_ms();
@@ -135,6 +262,9 @@ impl App {
         if self.stage.shown().sheet == Some(Sheet::Apps) {
             self.launch_app(i);
             self.apps.from_ribbon = true;
+            if let Some(action) = action {
+                self.app_press(action);
+            }
         }
     }
 }

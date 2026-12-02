@@ -9,7 +9,9 @@ mod app;
 mod card;
 mod device;
 mod device_art;
+mod dial;
 mod download;
+mod field;
 mod file_icon;
 mod live;
 pub(super) use file_icon::sheet;
@@ -21,6 +23,7 @@ mod problem;
 mod pull;
 mod record;
 mod scan;
+mod segments;
 mod shot;
 mod status;
 mod strip;
@@ -34,6 +37,7 @@ pub use app::{AppTile, AppsModel, PageModel};
 pub use card::{CardModel, CardPhase, Video};
 pub use device::DeviceModel;
 pub use download::{DownloadModel, FileModel};
+pub use field::FieldEdit;
 pub use live::LiveModel;
 pub use menu::button_center;
 pub use microphones::{MAX_MICROPHONES, TALLEST as PANEL_TALLEST};
@@ -128,9 +132,10 @@ pub enum Mode {
     App,
     /// An app's notice (`apps::Notice`).
     AppNotice,
-    /// An app's page of the ribbon; `open` under the cursor.
+    /// An app's page of the ribbon (`Activity::App(page)`); `open` under the cursor.
     Ribbon {
         open: bool,
+        page: crate::stage::AppPage,
     },
 }
 
@@ -142,7 +147,7 @@ impl Mode {
             self,
             Self::Expanded
                 | Self::Player(PlayerForm::Expanded { .. })
-                | Self::Ribbon { open: true }
+                | Self::Ribbon { open: true, .. }
         )
     }
 
@@ -151,7 +156,9 @@ impl Mode {
     pub fn dims(self) -> bool {
         matches!(
             self,
-            Self::Collapsed | Self::Player(PlayerForm::Collapsed) | Self::Ribbon { open: false }
+            Self::Collapsed
+                | Self::Player(PlayerForm::Collapsed)
+                | Self::Ribbon { open: false, .. }
         )
     }
 }
@@ -206,9 +213,17 @@ pub enum Hit {
     Scan(ScanHit),
     /// A tile of the apps' row, by its place in the row.
     Launch(usize),
+    AddApps,
     /// The ‹ over an app's page.
     AppBack,
     App(crate::apps::ui::Action),
+    /// A field of an app's page: the keyboard goes there, the caret where it was pressed.
+    Field(crate::apps::ui::Action),
+    /// The × at a field's end: its text goes.
+    FieldClear(crate::apps::ui::Action),
+    /// A key under an app's notice.
+    NoticeKey(crate::apps::ui::Action),
+    RibbonKey(crate::apps::ui::Action),
     /// The ribbon's page of an app: its page opens.
     Ribbon,
 }
@@ -330,6 +345,8 @@ struct Content {
     root: ContainerVisual,
     /// Structure description: if unchanged, the view updates in place.
     key: String,
+    /// What it shows whatever its state (`view_of`): another state of it is put in at once.
+    view: Option<String>,
     width: f32,
     height: f32,
     rings: Vec<(Option<String>, Ring)>,
@@ -350,6 +367,7 @@ struct Content {
     download: Option<download::Parts>,
     scan: Option<scan::Parts>,
     app: Option<app::Parts>,
+    live: Option<live::Parts>,
     /// Kept alive because an expression holds it only weakly; dropped, the gradient falls back to a one-DIP silver stripe.
     _light: Option<CompositionPropertySet>,
 }
@@ -527,7 +545,7 @@ impl Scene {
             Mode::Scan { .. } => self.scan_size(model),
             Mode::Apps | Mode::App => self.apps_size(model),
             Mode::AppNotice => self.live_size(model, true),
-            Mode::Ribbon { open } => self.live_size(model, open),
+            Mode::Ribbon { open, .. } => self.live_size(model, open),
         }
     }
 
@@ -552,7 +570,16 @@ impl Scene {
         }
         if rebuild {
             let content = self.build(model, key)?;
-            self.swap(content)?;
+            let same_view = content.view.is_some()
+                && self
+                    .content
+                    .as_ref()
+                    .is_some_and(|c| c.view == content.view);
+            if same_view {
+                self.replace(content)?;
+            } else {
+                self.swap(content)?;
+            }
         } else {
             self.update(model)?;
         }
@@ -573,6 +600,20 @@ impl Scene {
         self.content = Some(content);
         self.hovered = None;
         self.morph()
+    }
+
+    /// Another state of the same view (an app's page, its card on the ribbon): put in at once. A
+    /// cross-fade would dim everything that stays the same, and the view blinks.
+    fn replace(&mut self, content: Content) -> Result<()> {
+        let children = self.island.Children()?;
+        if let Some(old) = self.content.take() {
+            children.Remove(&old.root)?;
+        }
+        children.InsertAtTop(&content.root)?;
+        self.content = Some(content);
+        let hovered = self.hovered.take();
+        self.morph()?;
+        self.set_hovered(hovered)
     }
 
     pub fn purge(&mut self) -> Result<()> {
@@ -707,6 +748,7 @@ impl Scene {
         let mut content = Content {
             root,
             key,
+            view: view_of(model),
             width: 0.0,
             height: 0.0,
             rings: Vec::new(),
@@ -731,6 +773,7 @@ impl Scene {
             download: None,
             scan: None,
             app: None,
+            live: None,
             _light: None,
         };
         match model.mode {
@@ -757,10 +800,10 @@ impl Scene {
             Mode::Apps => self.build_apps_row(model, &mut content)?,
             Mode::App => self.build_app_page(model, &mut content)?,
             Mode::AppNotice => self.build_live_card(model, None, &mut content)?,
-            Mode::Ribbon { open: true } => {
+            Mode::Ribbon { open: true, .. } => {
                 self.build_live_card(model, Some(Hit::Ribbon), &mut content)?
             }
-            Mode::Ribbon { open: false } => self.build_live_collapsed(model, &mut content)?,
+            Mode::Ribbon { open: false, .. } => self.build_live_collapsed(model, &mut content)?,
         }
         self.update_content(model, &mut content)?;
         Ok(content)
@@ -804,6 +847,7 @@ impl Scene {
             Mode::Downloading => self.update_downloading(model, content)?,
             Mode::Scan { .. } => self.update_scan(model, content)?,
             Mode::App => self.update_app_page(model, content)?,
+            Mode::Ribbon { .. } => self.update_live(model, content)?,
             Mode::Indicator(..)
             | Mode::Apps
             | Mode::Shutter
@@ -813,8 +857,7 @@ impl Scene {
             | Mode::System { .. }
             | Mode::Download { .. }
             | Mode::Device
-            | Mode::AppNotice
-            | Mode::Ribbon { .. } => {}
+            | Mode::AppNotice => {}
         }
         Ok(())
     }
@@ -949,6 +992,22 @@ fn dots_space(model: &Model) -> f32 {
     }
 }
 
+/// What a view shows whatever its state, for the views whose keys a press changes: an app's page,
+/// and an app's card on the ribbon under the cursor (its keys).
+fn view_of(model: &Model) -> Option<String> {
+    match model.mode {
+        Mode::App => {
+            let page = model.apps.as_ref()?.page.as_ref()?;
+            Some(format!("App|{}", page.id))
+        }
+        Mode::Ribbon { open: true, page } => {
+            let live = model.live.as_ref()?;
+            Some(format!("Ribbon|{page:?}|{:?}", live.symbol))
+        }
+        _ => None,
+    }
+}
+
 fn content_key(model: &Model) -> String {
     match (model.mode, &model.card) {
         (Mode::Shutter, _) => return "Shutter".into(),
@@ -1032,7 +1091,13 @@ fn content_key(model: &Model) -> String {
         (Mode::App, _) => {
             let page = model.apps.as_ref().and_then(|a| a.page.as_ref());
             return page.map_or_else(String::new, |p| {
-                format!("App|{}|{}|{}", p.id, p.title, app::shape(p.node))
+                let corner = p.page.corner.map(|(s, a)| format!("{s:?}{}", a.0));
+                format!(
+                    "App|{}|{}|{corner:?}|{}",
+                    p.id,
+                    p.title,
+                    app::shape(&p.page.body)
+                )
             });
         }
         (Mode::AppNotice | Mode::Ribbon { .. }, _) => {

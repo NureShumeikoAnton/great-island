@@ -9,13 +9,17 @@ import { api, type AppView, type Choice, type FieldView } from "../../api";
 import { Glyph, Tile, type GlyphName } from "../icons";
 import { useNav } from "../Navigator";
 import { useSettings } from "../state";
-import { Group, Row, Switch, ToggleRow } from "../ui";
+import { Group, Mini, RadioRow, Row, Segmented, Stepper, Switch, ToggleRow } from "../ui";
 
 /** The island's tile has the same glyph and color (`island/view/app.rs`). */
 const ICONS: Record<AppView["icon"], { glyph: GlyphName; color: string }> = {
   calculator: { glyph: "calculator", color: "var(--c-orange)" },
   siren: { glyph: "siren", color: "var(--c-red)" },
+  clock: { glyph: "clock", color: "var(--c-indigo)" },
 };
+
+/** A choice of this many options or fewer fits a row as a segmented control. */
+const SEGMENTS = 3;
 
 const hasSettings = (app: AppView) => app.connector !== null || app.fields.length > 0;
 
@@ -224,10 +228,112 @@ function FieldRow({ app, field }: { app: AppView; field: FieldView }) {
           onClick={() => go({ id: "lookup", param: `${app.id}/${field.key}` })}
         />
       );
+    case "choice": {
+      const current = typeof value === "string" ? value : String(field.default);
+      if (field.options.length <= SEGMENTS) {
+        return (
+          <Row label={field.label} sub={field.sub || undefined}>
+            <Segmented
+              value={current}
+              options={field.options}
+              onChange={(v) => setAppValue(app.id, field.key, v)}
+            />
+          </Row>
+        );
+      }
+      return (
+        <Row
+          label={field.label}
+          sub={field.sub || undefined}
+          value={field.options.find((o) => o.value === current)?.label ?? ""}
+          opens
+          onClick={() => go({ id: "choice", param: `${app.id}/${field.key}` })}
+        />
+      );
+    }
+    case "lookups":
+      return <LookupsRows app={app} field={field} />;
+    case "number":
+      return (
+        <Row label={field.label} sub={field.sub || undefined}>
+          <Stepper
+            value={typeof value === "number" ? value : Number(field.default)}
+            min={field.min}
+            max={field.max}
+            unit={field.unit}
+            onChange={(v) => setAppValue(app.id, field.key, v)}
+          />
+        </Row>
+      );
     // Drawn with the first app that declares one.
     default:
       return null;
   }
+}
+
+/** The items chosen so far, each with its Remove, and Add while there is room. */
+function LookupsRows({ app, field }: { app: AppView; field: FieldView }) {
+  const { t } = useTranslation();
+  const { go } = useNav();
+  const { appValue, setAppValue } = useSettings();
+  const raw = appValue(app, field.key);
+  const items = Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+  // The list's content, not its identity: a new array of the same items is no change.
+  const joined = items.join("\n");
+  const [shown, setShown] = useState<Record<string, Choice | null>>({});
+  useEffect(() => {
+    const list = joined ? joined.split("\n") : [];
+    let live = true;
+    void Promise.all(list.map((v) => api.appDescribe(app.id, field.key, v))).then(
+      (found) => live && setShown(Object.fromEntries(list.map((v, i) => [v, found[i]]))),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app.id, field.key, joined]);
+  return (
+    <>
+      {items.map((v) => (
+        <Row key={v} label={shown[v]?.label ?? v} sub={shown[v]?.detail || undefined}>
+          <Mini onClick={() => setAppValue(app.id, field.key, items.filter((x) => x !== v))}>
+            {t("apps.remove_item")}
+          </Mini>
+        </Row>
+      ))}
+      {items.length < field.max && (
+        <Row
+          label={<span className="accent">{t("apps.add_item")}</span>}
+          onClick={() => go({ id: "lookup", param: `${app.id}/${field.key}` })}
+        />
+      )}
+    </>
+  );
+}
+
+/** `param` is "app/key": the options of a long choice, one picked. */
+export function ChoicePage({ param }: { param: string }) {
+  const { back } = useNav();
+  const { apps, appValue, setAppValue } = useSettings();
+  const [id, key] = param.split("/");
+  const app = apps.find((a) => a.id === id);
+  const field = app?.fields.find((f) => f.key === key);
+  if (!app || !field) return null;
+  const current = appValue(app, key) ?? field.default;
+  return (
+    <Group plain>
+      {field.options.map((option) => (
+        <RadioRow
+          key={option.value}
+          label={option.label}
+          on={option.value === current}
+          onClick={() => {
+            setAppValue(id, key, option.value);
+            back();
+          }}
+        />
+      ))}
+    </Group>
+  );
 }
 
 /** `param` is "app/key". */
@@ -247,7 +353,9 @@ export function LookupPage({ param }: { param: string }) {
     };
   }, [id, key, query]);
   if (!app) return null;
+  const many = app.fields.find((f) => f.key === key)?.kind === "lookups";
   const chosen = appValue(app, key);
+  const list = many && Array.isArray(chosen) ? chosen : [];
   return (
     <>
       <label className="search">
@@ -268,11 +376,14 @@ export function LookupPage({ param }: { param: string }) {
             label={choice.label}
             sub={choice.detail || undefined}
             onClick={() => {
-              setAppValue(id, key, choice.value);
+              // A list takes one more, never the same twice; a single lookup is replaced.
+              setAppValue(id, key, many ? [...list.filter((v) => v !== choice.value), choice.value] : choice.value);
               back();
             }}
           >
-            <span className="radio">{choice.value === chosen && <Glyph name="check" />}</span>
+            <span className="radio">
+              {(many ? list.includes(choice.value) : choice.value === chosen) && <Glyph name="check" />}
+            </span>
           </Row>
         ))}
       </Group>

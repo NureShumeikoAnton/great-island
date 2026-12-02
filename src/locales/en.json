@@ -183,5 +183,7 @@
   "apps.cancel": "Cancel",
   "apps.not_chosen": "Not chosen",
   "apps.search": "Search",
-  "apps.nothing_found": "Nothing found"
+  "apps.nothing_found": "Nothing found",
+  "apps.add_item": "Add…",
+  "apps.remove_item": "Remove"
 }

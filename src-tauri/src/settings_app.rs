@@ -9,7 +9,7 @@ use crate::{
     journal,
     lang::{self, Lang, tr, tr_for},
     persist, platform, record,
-    settings::{Language, Settings},
+    settings::{Language, Settings, StartPage},
     shot, sound,
     update::{self, COMMAND_MESSAGE, Command, adapters::process},
 };
@@ -190,19 +190,55 @@ struct FieldView {
     label: String,
     sub: String,
     group: Option<String>,
-    /// "toggle", "choice", "text", "lookup" or "hotkey".
+    /// "toggle", "choice", "text", "lookup", "lookups", "number" or "hotkey".
     kind: &'static str,
     default: serde_json::Value,
+    /// A choice's options; empty for the other kinds.
+    options: Vec<OptionView>,
+    /// How many items a list of lookups holds, a number's largest value; 0 for the other kinds.
+    max: u8,
+    min: u8,
+    unit: String,
+}
+
+#[derive(Serialize)]
+struct OptionView {
+    value: &'static str,
+    label: String,
 }
 
 fn field_view(field: apps::prefs::Field) -> FieldView {
     use apps::prefs::FieldKind;
     use serde_json::Value;
+    let mut options = Vec::new();
+    let (mut max, mut min, mut unit) = (0, 0, String::new());
     let (kind, default) = match field.kind {
         FieldKind::Toggle { default } => ("toggle", Value::Bool(default)),
-        FieldKind::Choice { default, .. } => ("choice", Value::String(default.into())),
+        FieldKind::Choice {
+            default,
+            options: list,
+        } => {
+            options = list
+                .into_iter()
+                .map(|(value, label)| OptionView { value, label })
+                .collect();
+            ("choice", Value::String(default.into()))
+        }
         FieldKind::Text { default } => ("text", Value::String(default)),
         FieldKind::Lookup => ("lookup", Value::String(String::new())),
+        FieldKind::Lookups { max: m } => {
+            max = m;
+            ("lookups", Value::Array(Vec::new()))
+        }
+        FieldKind::Number {
+            min: from,
+            max: to,
+            default,
+            unit: u,
+        } => {
+            (min, max, unit) = (from, to, u);
+            ("number", Value::from(default))
+        }
         FieldKind::Hotkey => ("hotkey", Value::Null),
     };
     FieldView {
@@ -212,6 +248,10 @@ fn field_view(field: apps::prefs::Field) -> FieldView {
         group: field.group,
         kind,
         default,
+        options,
+        max,
+        min,
+        unit,
     }
 }
 
@@ -221,9 +261,11 @@ fn app_by_id(id: &str) -> Option<Box<dyn apps::Applet>> {
         .find(|a| a.manifest().id == id)
 }
 
+/// Read at the window's opening: a country changed while it is open shows at the next one.
 #[tauri::command]
 fn list_apps() -> Vec<AppView> {
-    apps::catalog::all()
+    let region = crate::platform::user_region().unwrap_or(crate::region::Region::UNKNOWN);
+    apps::catalog::here(region)
         .iter()
         .map(|app| {
             let m = app.manifest();
@@ -433,7 +475,7 @@ fn open_project_page(page: String) -> bool {
 }
 
 /// `island_lang` = the language of the island that opened this window.
-pub fn run(island_lang: Option<Lang>) {
+pub fn run(island_lang: Option<Lang>, page: Option<StartPage>) {
     match island_lang {
         Some(lang) => lang::fix(lang),
         None => select_language(Settings::load(&persist::settings_path()).language),
@@ -454,8 +496,11 @@ pub fn run(island_lang: Option<Lang>) {
     }
 
     tauri::Builder::default()
-        .setup(|app| {
+        .setup(move |app| {
+            // Before the page's own script: the navigator starts with it.
+            let start = page.map_or("null".to_string(), |p| format!("\"{}\"", p.id()));
             WebviewWindowBuilder::new(app, "settings", WebviewUrl::App("index.html".into()))
+                .initialization_script(format!("window.__startPage = {start};"))
                 .title(title(lang::current()))
                 .inner_size(520.0, 660.0)
                 .min_inner_size(440.0, 420.0)

@@ -29,6 +29,7 @@ impl Modes {
         let app = self.app.map(|icon| match icon {
             crate::apps::Icon::Calculator => Glyph::Calculator,
             crate::apps::Icon::Siren => Glyph::Siren,
+            crate::apps::Icon::Clock => Glyph::ClockFace,
         });
         [
             self.problem.then_some(Glyph::Problem),

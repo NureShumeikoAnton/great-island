@@ -3,11 +3,11 @@
 
 use std::{f32::consts::TAU, sync::Mutex};
 use windows::{
-    Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_MEMORY, SND_NODEFAULT},
+    Win32::Media::Audio::{PlaySoundW, SND_ASYNC, SND_LOOP, SND_MEMORY, SND_NODEFAULT},
     core::PCWSTR,
 };
 
-const SAMPLE_RATE: u32 = 44_100;
+pub(crate) const SAMPLE_RATE: u32 = 44_100;
 const MASTER_GAIN: f32 = 0.32;
 const END_GAIN: f32 = 0.6;
 /// "Silence" for exponential envelopes: an exponential never reaches zero.
@@ -245,6 +245,40 @@ pub fn play(tone: &str, kind: Kind, volume: f32) {
     };
     let gain = volume.min(1.0) * MASTER_GAIN * if kind == Kind::End { END_GAIN } else { 1.0 };
     output(to_wav(&render(voice, kind, gain)));
+}
+
+/// A ringing notice's sound, over and over until [`silence`]. One sound plays at a time: a
+/// cue played meanwhile ends the ring.
+pub fn ring(ring: crate::apps::Ring, volume: f32) {
+    if volume <= 0.0 {
+        return;
+    }
+    let seed = crate::persist::now_ms();
+    let wav = to_wav(&crate::ringtone::render(ring, volume.min(1.0), seed));
+    let mut playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let _ = PlaySoundW(
+            PCWSTR(wav.as_ptr().cast()),
+            None,
+            SND_MEMORY | SND_ASYNC | SND_LOOP | SND_NODEFAULT,
+        );
+    }
+    *playing = Some(wav);
+}
+
+pub fn preview(ring: crate::apps::Ring, volume: f32) {
+    if volume > 0.0 {
+        output(to_wav(&crate::ringtone::preview(ring, volume.min(1.0))));
+    }
+}
+
+pub fn silence() {
+    let mut playing = PLAYING.lock().unwrap_or_else(|e| e.into_inner());
+    unsafe {
+        let _ = PlaySoundW(PCWSTR::null(), None, SND_ASYNC);
+    }
+    // Freed only after the stop: PlaySound reads it until then.
+    *playing = None;
 }
 
 fn output(wav: Vec<u8>) {

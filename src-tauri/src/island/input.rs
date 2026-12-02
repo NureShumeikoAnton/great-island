@@ -45,6 +45,8 @@ pub(super) struct Pointer {
     pub(super) gestures: Gestures,
     /// A press ended past the island and the leave waits: `timers::OUTSIDE` runs.
     outside: bool,
+    /// Where it was last, in the island's space: the wheel acts on what is under it.
+    at: (f32, f32),
 }
 
 impl Pointer {
@@ -59,6 +61,7 @@ impl Pointer {
             held: None,
             gestures: Gestures::new(),
             outside: false,
+            at: (0.0, 0.0),
         }
     }
 }
@@ -90,6 +93,14 @@ impl App {
             self.end_panel_wait();
         }
         let (x, y) = self.logical(p);
+        self.pointer.at = (x, y);
+        if self.apps.presses.selecting {
+            self.field_drag(x);
+            return;
+        }
+        if self.row_move(x, y) {
+            return;
+        }
         if self.pointer.seeking {
             if let Some(fraction) = self.scene.seek_fraction(x) {
                 log(self.scene.preview_seek(fraction));
@@ -159,6 +170,16 @@ impl App {
         self.reclaim_keyboard();
         let (x, y) = self.logical(p);
         let hit = self.scene.hit_test(x, y);
+        if self.app_open() {
+            self.row_press(x, y);
+        }
+        if let Some(Hit::Field(action)) = hit {
+            self.field_press(action, x);
+            unsafe {
+                SetCapture(self.island);
+            }
+            return;
+        }
         if hit == Some(Hit::Player(PlayerHit::Seek)) {
             self.pointer.seeking = true;
             unsafe {
@@ -245,6 +266,20 @@ impl App {
 
     fn release(&mut self, p: (i32, i32)) {
         let (x, y) = self.logical(p);
+        if std::mem::take(&mut self.apps.presses.selecting) {
+            unsafe {
+                let _ = ReleaseCapture();
+            }
+            return;
+        }
+        if self.row_release(x) {
+            self.pointer.pressed = None;
+            self.kill_timer(timers::GESTURE);
+            return;
+        }
+        if self.apps.edit.is_some() && self.pointer.pressed.is_none() {
+            self.leave_field();
+        }
         if self.pointer.seeking {
             self.pointer.seeking = false;
             unsafe {
@@ -299,6 +334,9 @@ impl App {
     }
 
     pub(super) fn on_wheel(&mut self, delta: i32, horizontal: bool) {
+        if !horizontal && self.app_open() && self.wheel_page(delta) {
+            return;
+        }
         if !self.stage.can_swipe() {
             return;
         }
@@ -312,6 +350,24 @@ impl App {
             self.on_gesture(output);
         }
         self.schedule_gesture();
+    }
+
+    /// The wheel over an app's page: a value under it turns, a list under it scrolls. `true` —
+    /// the page took it, it is no gesture.
+    fn wheel_page(&mut self, delta: i32) -> bool {
+        let (x, y) = self.pointer.at;
+        if let Some((up, down)) = self.scene.spin_under(x, y) {
+            self.app_press(if delta > 0 { up } else { down });
+            return true;
+        }
+        if let Some(most) = self.scene.list_under(x, y) {
+            // A notch of the wheel is 120; it moves the list by about a row.
+            let step = -(delta as f32) / 120.0 * 48.0;
+            self.apps.scroll = (self.apps.scroll + step).clamp(0.0, most);
+            self.render();
+            return true;
+        }
+        false
     }
 
     /// The stage's edges, with no pull up while no app is on.
@@ -342,6 +398,7 @@ impl App {
     }
 
     pub(super) fn on_capture_lost(&mut self) {
+        self.row_cancel();
         self.cancel_hold();
         self.release_control();
         if std::mem::take(&mut self.pointer.balancing) {
@@ -486,9 +543,17 @@ impl App {
             Hit::DownloadFolder => self.show_downloads(),
             Hit::Scan(hit) => self.scan_click(hit),
             Hit::Launch(index) => self.launch_app(index),
-            Hit::AppBack => self.close_app(),
+            Hit::AddApps => self.add_apps(),
+            Hit::AppBack => self.app_back(),
             Hit::Ribbon => self.open_ribbon_app(),
-            Hit::App(action) => self.app_press(action),
+            Hit::App(action) => {
+                self.leave_field();
+                self.app_press(action);
+            }
+            Hit::Field(_) => {}
+            Hit::FieldClear(action) => self.field_clear(action),
+            Hit::NoticeKey(action) => self.press_notice_key(action),
+            Hit::RibbonKey(action) => self.press_ribbon_key(action),
         }
     }
 }

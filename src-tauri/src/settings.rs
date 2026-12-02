@@ -1,4 +1,5 @@
-//! App settings: the reminder list and general parameters, stored as JSON in the app config folder.
+//! App settings: the reminder list and general parameters, stored as JSON in the app config folder;
+//! and the page the settings window opens on.
 
 use crate::{
     apps::prefs::{self, AppPrefs},
@@ -383,9 +384,43 @@ impl Settings {
     }
 }
 
+/// A closed list, so the argument never becomes script in the web view.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StartPage {
+    Apps,
+}
+
+impl StartPage {
+    pub const ARG: &str = "--page=";
+
+    /// The page's id in `src/settings/Navigator.tsx`.
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Apps => "apps",
+        }
+    }
+
+    pub fn from_args(args: &[String]) -> Option<Self> {
+        let id = args.iter().find_map(|a| a.strip_prefix(Self::ARG))?;
+        [Self::Apps].into_iter().find(|p| p.id() == id)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_known_start_page_is_taken() {
+        let args = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let apps = args(&["exe", "--settings", "--page=apps"]);
+        assert_eq!(StartPage::from_args(&apps), Some(StartPage::Apps));
+        assert_eq!(
+            StartPage::from_args(&args(&["--page=x\";alert(1)//"])),
+            None
+        );
+        assert_eq!(StartPage::from_args(&args(&["--settings"])), None);
+    }
 
     /// An unknown value would reset all settings, reminders included.
     #[test]

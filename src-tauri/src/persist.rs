@@ -1,6 +1,6 @@
 //! Where the app's files live, and saving timers between runs.
 
-use crate::{notify::drain::Baseline, scheduler::SavedTimer};
+use crate::{fault::Failed, notify::drain::Baseline, scheduler::SavedTimer};
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -126,6 +126,31 @@ impl SavedState {
     pub fn offline_ms(&self) -> u64 {
         now_ms().saturating_sub(self.saved_at_ms)
     }
+}
+
+/// An app's saved state (`apps::Applet::state`): a file per app, apart from `settings.json`,
+/// which the settings window writes too.
+fn app_state_path(id: &str) -> PathBuf {
+    config_dir().join("apps").join(format!("{id}.json"))
+}
+
+pub fn load_app_state(id: &str) -> Option<serde_json::Value> {
+    serde_json::from_str(&fs::read_to_string(app_state_path(id)).ok()?).ok()
+}
+
+/// Through a temp file, as the timers: a shutdown mid-write leaves the old state whole.
+pub fn save_app_state(id: &str, state: &serde_json::Value) -> Result<(), Failed> {
+    let path = app_state_path(id);
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(
+        &tmp,
+        serde_json::to_string(state).map_err(std::io::Error::from)?,
+    )?;
+    fs::rename(tmp, path)?;
+    Ok(())
 }
 
 pub fn now_ms() -> u64 {

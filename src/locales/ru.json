@@ -183,5 +183,7 @@
   "apps.cancel": "Отмена",
   "apps.not_chosen": "Не выбрано",
   "apps.search": "Поиск",
-  "apps.nothing_found": "Ничего не найдено"
+  "apps.nothing_found": "Ничего не найдено",
+  "apps.add_item": "Добавить…",
+  "apps.remove_item": "Убрать"
 }

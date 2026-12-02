@@ -7,9 +7,12 @@ mod engine;
 
 use super::{
     Applet, Context, Effect, Event, Icon, Key, Kind, Lifetime, Manifest,
-    ui::{Action, Align, Node, Style, Symbol, Tone},
+    ui::{Action, Align, Node, Page, Style, Symbol, Tone},
 };
-use crate::lang::{self, tr};
+use crate::{
+    lang::{self, tr},
+    region::Regions,
+};
 use engine::{Engine, Op, Problem, Separators};
 
 const POINT: u16 = 10;
@@ -93,7 +96,7 @@ impl Calculator {
             Key::Backspace => BACK,
             Key::Delete => CLEAR,
             Key::Copy => COPY,
-            Key::Char(_) => return None,
+            Key::Char(_) | Key::Up | Key::Down => return None,
         })
     }
 }
@@ -106,13 +109,15 @@ impl Applet for Calculator {
             short: String::new(),
             icon: Icon::Calculator,
             kind: Kind::App,
+            regions: Regions::Everywhere,
             keyboard: true,
             lifetime: Lifetime::Page,
+            close_away_ms: None,
             fields: Vec::new(),
         }
     }
 
-    fn page(&self, _cx: &Context) -> Node {
+    fn page(&self, _cx: &Context) -> Page {
         let sep = separators();
         let number = match self.engine.problem() {
             Some(problem) => problem_text(problem),
@@ -120,7 +125,7 @@ impl Applet for Calculator {
         };
         let key = |label: &str, code: u16, tone: Tone| Node::button(label, Action(code), tone);
         let digit = |d: u16| key(&d.to_string(), d, Tone::Plain);
-        Node::Column(vec![
+        Page::new(Node::Column(vec![
             Node::tap(
                 Action(COPY),
                 Node::Column(vec![
@@ -130,6 +135,7 @@ impl Applet for Calculator {
             ),
             Node::Grid {
                 columns: 4,
+                stretch: false,
                 cells: vec![
                     key("C", CLEAR, Tone::Muted),
                     key("±", NEGATE, Tone::Muted),
@@ -153,7 +159,7 @@ impl Applet for Calculator {
                     key("=", EQUALS, Tone::Accent),
                 ],
             },
-        ])
+        ]))
     }
 
     fn update(&mut self, event: Event, _cx: &Context) -> Vec<Effect> {
@@ -169,7 +175,9 @@ impl Applet for Calculator {
             | Event::Closed
             | Event::Timer(_)
             | Event::Fetched { .. }
-            | Event::Values => Vec::new(),
+            | Event::Values
+            | Event::Clock
+            | Event::Edited { .. } => Vec::new(),
         }
     }
 }
@@ -191,7 +199,7 @@ mod tests {
 
     fn shown(calc: &Calculator) -> (String, String) {
         let values = Values::default();
-        let page = calc.page(&Context::bare(&values));
+        let page = calc.page(&Context::bare(&values)).body;
         let Node::Column(parts) = page else {
             panic!("a column")
         };
@@ -259,7 +267,7 @@ mod tests {
         let point = |lang| {
             lang::with(lang, || {
                 let values = Values::default();
-                let page = Calculator::default().page(&Context::bare(&values));
+                let page = Calculator::default().page(&Context::bare(&values)).body;
                 let Node::Column(parts) = page else { panic!() };
                 let Node::Grid { cells, .. } = &parts[1] else {
                     panic!()

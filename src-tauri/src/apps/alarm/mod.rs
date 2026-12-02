@@ -13,12 +13,13 @@ pub mod regions;
 
 use super::{
     Applet, Chime, Choice, Context, Effect, Event, Icon, Kind, Lifetime, Live, Manifest, Notice,
-    Ribbon, Service,
+    Reach, Reading, Ribbon, Service,
     net::Request,
     prefs::{Field, FieldKind},
-    ui::{Align, Node, Style, Symbol, Tint},
+    time,
+    ui::{Align, Node, Page, Style, Symbol, Tint},
 };
-use crate::lang::tr;
+use crate::{lang::tr, region::Regions};
 use feed::{Alert, Level, News, Past, Threat};
 
 const FEED: &str = "https://map.ukrainealarm.com/api/v2/data/mapUpdate";
@@ -84,16 +85,8 @@ fn day(unix_ms: u64, cx: &Context) -> String {
         0 => tr!("app.alarm.today").into(),
         1 => tr!("app.alarm.yesterday").into(),
         _ => {
-            // Civil date of a day count (Howard Hinnant's civil_from_days).
-            let z = then + 719_468;
-            let era = z.div_euclid(146_097);
-            let doe = z - era * 146_097;
-            let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-            let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-            let mp = (5 * doy + 2) / 153;
-            let d = doy - (153 * mp + 2) / 5 + 1;
-            let m = if mp < 10 { mp + 3 } else { mp - 9 };
-            format!("{d:02}.{m:02}")
+            let d = time::date(unix_ms, cx.utc_offset_ms);
+            format!("{:02}.{:02}", d.day, d.month)
         }
     }
 }
@@ -140,6 +133,9 @@ impl Alarm {
         match news {
             News::Began(alert) | News::Changed(alert) => match (alert.threat, alert.level) {
                 (Threat::Air, Level::Yellow) => Notice {
+                    tag: 0,
+                    ring: None,
+                    keys: Vec::new(),
                     symbol: Symbol::Siren,
                     tint: Tint::Caution,
                     title: threat_title(Threat::Air),
@@ -149,6 +145,9 @@ impl Alarm {
                     over_fullscreen: cx.values.toggle("fullscreen_yellow"),
                 },
                 (threat, _) => Notice {
+                    tag: 0,
+                    ring: None,
+                    keys: Vec::new(),
                     symbol: if threat == Threat::Air {
                         Symbol::Siren
                     } else {
@@ -163,6 +162,9 @@ impl Alarm {
                 },
             },
             News::Ended { alert, lasted_ms } => Notice {
+                tag: 0,
+                ring: None,
+                keys: Vec::new(),
                 symbol: Symbol::Check,
                 tint: Tint::Clear,
                 title: if alert.threat == Threat::Air {
@@ -300,8 +302,10 @@ impl Applet for Alarm {
                 ],
                 note: tr!("app.alarm.note").into(),
             }),
+            regions: Regions::Only(&["UA"]),
             keyboard: false,
             lifetime: Lifetime::Island,
+            close_away_ms: None,
             fields: vec![
                 Field {
                     key: "place",
@@ -335,7 +339,7 @@ impl Applet for Alarm {
         }
     }
 
-    fn page(&self, cx: &Context) -> Node {
+    fn page(&self, cx: &Context) -> Page {
         let mut parts = Vec::new();
         let mut lines = self.status_lines(cx);
         // At most two threats at once are shown; the rest wait for the first to end.
@@ -360,7 +364,7 @@ impl Applet for Alarm {
                 ]),
             });
         }
-        Node::Column(parts)
+        Page::new(Node::Column(parts))
     }
 
     fn update(&mut self, event: Event, cx: &Context) -> Vec<Effect> {
@@ -399,7 +403,11 @@ impl Applet for Alarm {
                 _ => Vec::new(),
             },
             // No keys, no presses: the page is to be read.
-            Event::Timer(_) | Event::Press(_) | Event::Key(_) => Vec::new(),
+            Event::Timer(_)
+            | Event::Press(_)
+            | Event::Key(_)
+            | Event::Clock
+            | Event::Edited { .. } => Vec::new(),
         }
     }
 
@@ -412,7 +420,8 @@ impl Applet for Alarm {
         };
         Some(Live {
             badge: cx.values.toggle("badge").then_some(Icon::Siren),
-            ribbon: Some(Ribbon {
+            ribbons: vec![Ribbon {
+                tag: 0,
                 symbol,
                 tint,
                 title: threat_title(alert.threat),
@@ -422,8 +431,11 @@ impl Applet for Alarm {
                     time = clock(alert.since, cx)
                 )
                 .into(),
-                value: duration(cx.unix_ms.saturating_sub(alert.since)),
-            }),
+                value: Reading::Text(duration(cx.unix_ms.saturating_sub(alert.since))),
+                action: None,
+                keys: Vec::new(),
+                reach: Reach::Swipe,
+            }],
         })
     }
 
@@ -531,7 +543,7 @@ mod tests {
             );
             let live = alarm.live(&cx(&v, EIGHT + 30_000)).unwrap();
             assert_eq!(live.badge, Some(Icon::Siren));
-            assert_eq!(live.ribbon.unwrap().text, "м. Київ · с 10:00");
+            assert_eq!(live.ribbons[0].text, "м. Київ · с 10:00");
 
             let ended = alarm.update(feed(QUIET), &cx(&v, EIGHT + 47 * MINUTE));
             let [Effect::Notify(notice)] = &ended[..] else {
@@ -567,7 +579,7 @@ mod tests {
         lang::with(Lang::Ru, || {
             let v = values("31");
             let mut alarm = Alarm::default();
-            let shape = |a: &Alarm| outline(&a.page(&cx(&v, 1_795_421_000_000)));
+            let shape = |a: &Alarm| outline(&a.page(&cx(&v, 1_795_421_000_000)).body);
             let empty = shape(&alarm);
             alarm.update(Event::Started, &cx(&v, 0));
             alarm.update(feed(KYIV_RED), &cx(&v, 1_795_421_000_000));

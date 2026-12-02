@@ -13,15 +13,18 @@
 pub mod alarm;
 pub mod calculator;
 pub mod catalog;
+pub mod clock;
 pub mod host;
 pub mod net;
 pub mod prefs;
+pub mod time;
 pub mod ui;
 
-use crate::fault::Failed;
+use crate::{fault::Failed, region::Regions};
 use net::{Request, Response};
 use prefs::{Field, Values};
-use ui::{Action, Node, Symbol, Tint};
+use time::Clock;
+use ui::{Action, Page, Symbol, Tint, Tone};
 
 pub struct Manifest {
     /// The key of the app in `settings.json` and in its saved state: never renamed.
@@ -31,10 +34,16 @@ pub struct Manifest {
     pub short: String,
     pub icon: Icon,
     pub kind: Kind,
+    /// Elsewhere the app is not made and the settings window doesn't list it; its stored
+    /// settings stay for when the country changes back.
+    pub regions: Regions,
     /// While its page is open the island takes the keyboard and hands the keys to the app; it
     /// gives the keyboard back when the page closes.
     pub keyboard: bool,
     pub lifetime: Lifetime,
+    /// Set: the page closes this long after the cursor leaves the island, unless the user is
+    /// typing or in an editor (a page with its own back). `None` — it stays.
+    pub close_away_ms: Option<u32>,
     pub fields: Vec<Field>,
 }
 
@@ -76,6 +85,7 @@ pub struct Service {
 pub enum Icon {
     Calculator,
     Siren,
+    Clock,
 }
 
 pub struct Context<'a> {
@@ -119,6 +129,8 @@ pub enum Key {
     Delete,
     /// Ctrl+C.
     Copy,
+    Up,
+    Down,
 }
 
 #[derive(Debug)]
@@ -138,6 +150,14 @@ pub enum Event {
         result: Result<Response, Failed>,
     },
     Values,
+    /// The computer woke up, or its clock or time zone changed: what was planned on the wall
+    /// clock is planned again, what was due meanwhile is missed.
+    Clock,
+    /// The text of a [`ui::Node::Field`] changed.
+    Edited {
+        action: Action,
+        text: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,24 +183,65 @@ pub enum Effect {
         tag: u16,
         request: Request,
     },
+    /// A notice of the app with this tag leaves: its ring stops.
+    Withdraw {
+        tag: u16,
+    },
     /// [`Applet::state`] changed and is written to the disk.
     Save,
     Close,
+    /// A few seconds of a ring, as the user picks it. Never over a notice that rings.
+    Preview(Ring),
+    OpenSettings,
 }
 
-/// How long it stays is the island's call; a newer notice of the app takes its place.
+/// How long it stays is the island's call, unless it rings; a newer notice of the app takes its
+/// place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice {
+    /// The app's name for it, for [`Effect::Withdraw`].
+    pub tag: u16,
     pub symbol: Symbol,
     pub tint: Tint,
     pub title: String,
     /// Empty — the title alone.
     pub text: String,
     pub sound: Option<Chime>,
+    /// Set: it plays over and over, and the notice stays until a key is pressed or the app
+    /// withdraws it; the app keeps its own limit.
+    pub ring: Option<Ring>,
+    /// Under the text; a press comes back as [`Event::Press`] and takes the notice away.
+    pub keys: Vec<NoticeKey>,
     /// News the user must not miss: it passes Do Not Disturb and goes before other news.
     pub urgent: bool,
     /// Shown over a fullscreen app whatever the island's fullscreen setting says.
     pub over_fullscreen: bool,
+}
+
+impl Notice {
+    pub fn new(symbol: Symbol, tint: Tint, title: impl Into<String>) -> Self {
+        Self {
+            tag: 0,
+            symbol,
+            tint,
+            title: title.into(),
+            text: String::new(),
+            sound: None,
+            ring: None,
+            keys: Vec::new(),
+            urgent: false,
+            over_fullscreen: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct NoticeKey {
+    pub label: String,
+    /// Drawn instead of the label where room is short (a ribbon's page); the label stays its name.
+    pub symbol: Option<Symbol>,
+    pub action: Action,
+    pub tone: Tone,
 }
 
 /// The island's own sounds for an app's news.
@@ -192,28 +253,68 @@ pub enum Chime {
     Clear,
 }
 
+/// What a ringing notice plays until it is answered.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ring {
+    /// Uneven pips with no rhythm to get used to.
+    Timer,
+    Tritone,
+    Melody,
+    Rise,
+    Organ,
+    March,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Live {
     /// A grey glyph on the collapsed island, next to Do Not Disturb's moon.
     pub badge: Option<Icon>,
-    /// A page of the activity ribbon while something goes on.
-    pub ribbon: Option<Ribbon>,
+    /// Pages of the activity ribbon. Where each goes is the ribbon's call: a page that comes is
+    /// put at the end.
+    pub ribbons: Vec<Ribbon>,
 }
 
-/// Collapsed: the symbol and the value; under the cursor: all of it.
+/// Collapsed: the symbol and the value; under the cursor: all of it. A press opens the app's
+/// page, telling the app with `action` which ribbon it came from.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Ribbon {
+    /// The app's name for the page, the same in every state: the ribbon knows the page by it.
+    pub tag: u16,
     pub symbol: Symbol,
     pub tint: Tint,
     pub title: String,
     pub text: String,
+    pub value: Reading,
+    pub action: Option<Action>,
+    /// Under the cursor, under the card: a press comes as [`Event::Press`] with the page closed.
+    pub keys: Vec<NoticeKey>,
+    pub reach: Reach,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reach {
+    /// Something the user started (a running timer): on the collapsed island at rest.
+    Rest,
+    /// By a swipe only (a paused stopwatch).
+    Swipe,
+    /// Nothing goes on (a timer reset from its keys): out of the ribbon, but a page the cursor is
+    /// on stays until the cursor leaves, showing this state with its keys to start again. A page
+    /// the app stops giving leaves at once.
+    Ended,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reading {
     /// Short: a duration, a count.
-    pub value: String,
+    Text(String),
+    /// Refreshed by the island: expanded at the clock's precision, collapsed in seconds, at rest
+    /// in minutes.
+    Clock(Clock),
 }
 
 pub trait Applet {
     fn manifest(&self) -> Manifest;
-    fn page(&self, cx: &Context) -> Node;
+    fn page(&self, cx: &Context) -> Page;
     fn update(&mut self, event: Event, cx: &Context) -> Vec<Effect>;
 
     /// Asked again after every update: the island compares and redraws what changed.

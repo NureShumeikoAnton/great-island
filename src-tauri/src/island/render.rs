@@ -18,6 +18,7 @@ use super::{
     },
 };
 use crate::{
+    apps::Reading,
     capture::Image,
     control::{ControlId, Item},
     devices,
@@ -75,6 +76,12 @@ struct LiveInput {
     title: String,
     text: String,
     value: String,
+    keys: Vec<(
+        String,
+        crate::apps::ui::Action,
+        crate::apps::ui::Tone,
+        Option<crate::apps::ui::Symbol>,
+    )>,
 }
 
 struct DownloadInput {
@@ -178,10 +185,15 @@ impl ViewInput {
             scan: self.scan.as_ref().map(ScanInput::model),
             apps: self.apps.as_ref().map(|a| AppsModel {
                 tiles: &a.tiles,
-                page: a
-                    .page
-                    .as_ref()
-                    .map(|(id, title, node)| PageModel { id, title, node }),
+                page: a.page.as_ref().map(|p| PageModel {
+                    id: p.id,
+                    title: &p.title,
+                    page: &p.page,
+                    unix_ms: p.unix_ms,
+                    utc_offset_ms: p.utc_offset_ms,
+                    scroll: p.scroll,
+                    edit: p.edit,
+                }),
             }),
             live: self.live.as_ref().map(|l| LiveModel {
                 symbol: l.symbol,
@@ -189,6 +201,7 @@ impl ViewInput {
                 title: &l.title,
                 text: &l.text,
                 value: &l.value,
+                keys: &l.keys,
             }),
         }
     }
@@ -263,8 +276,9 @@ impl App {
                 Mode::Player(PlayerForm::Announce)
             }
             Activity::Player => Mode::Player(PlayerForm::Collapsed),
-            Activity::App => Mode::Ribbon {
+            Activity::App(page) => Mode::Ribbon {
                 open: self.expanded,
+                page,
             },
         }
     }
@@ -370,13 +384,31 @@ impl App {
                     title: n.title.clone(),
                     text: n.text.clone(),
                     value: String::new(),
+                    keys: n
+                        .keys
+                        .iter()
+                        .map(|k| (k.label.clone(), k.action, k.tone, k.symbol))
+                        .collect(),
                 }),
-                Mode::Ribbon { .. } => self.ribbon().map(|(_, r)| LiveInput {
+                Mode::Ribbon { open, page } => self.ribbon(page).map(|(_, r)| LiveInput {
                     symbol: r.symbol,
                     tint: r.tint,
                     title: r.title.clone(),
                     text: r.text.clone(),
-                    value: r.value.clone(),
+                    value: match &r.value {
+                        Reading::Text(text) => text.clone(),
+                        Reading::Clock(clock) => {
+                            clock.text(persist::now_ms(), self.ribbon_precision(mode, open))
+                        }
+                    },
+                    keys: if open {
+                        r.keys
+                            .iter()
+                            .map(|k| (k.label.clone(), k.action, k.tone, k.symbol))
+                            .collect()
+                    } else {
+                        Vec::new()
+                    },
                 }),
                 _ => None,
             },
@@ -428,7 +460,7 @@ impl App {
             (Activity::Timers, true) => Mode::Expanded,
             (Activity::Player, false) => Mode::Player(PlayerForm::Collapsed),
             (Activity::Player, true) => self.player_card(),
-            (Activity::App, open) => Mode::Ribbon { open },
+            (Activity::App(page), open) => Mode::Ribbon { open, page },
         };
         let mut input = self.view_input(mode);
         if let Some((count, current)) = input.dots {
@@ -461,6 +493,7 @@ impl App {
             Err(e) => log(Err(e)),
         }
         self.sync_bars();
+        self.arm_app_clock(mode);
     }
 
     pub(super) fn sync_rings(&self) {

@@ -7,7 +7,7 @@ use super::{
     App, log, timers,
     view::{Mode, PANEL_TALLEST, PlayerForm},
 };
-use crate::{platform, stage::RIBBON};
+use crate::platform;
 use windows::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
 
 pub(super) const FRAME_WIDTH: f32 = 400.0;
@@ -19,7 +19,7 @@ const SHRINK_DELAY_MS: u32 = 460;
 impl App {
     pub(super) fn relayout(&mut self) {
         let mut timers = self.view_input(Mode::Expanded);
-        timers.dots = Some((RIBBON.len(), 0));
+        timers.dots = Some((2, 0));
         let card = PlayerForm::Expanded { timeline: true }.size();
         let menu = self.scene.measure(&self.view_input(Mode::Menu).model());
         let height = self

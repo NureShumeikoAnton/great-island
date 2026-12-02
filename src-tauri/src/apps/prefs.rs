@@ -69,6 +69,17 @@ pub enum FieldKind {
     },
     /// One item of a long list the app searches ([`super::Applet::lookup`]); empty — none chosen.
     Lookup,
+    /// Up to `max` items of such a list, in the order they were added (cities of a world clock).
+    Lookups {
+        max: u8,
+    },
+    /// A whole number from `min` to `max`; `unit` is shown after it.
+    Number {
+        min: u8,
+        max: u8,
+        default: u8,
+        unit: String,
+    },
     /// A global key, unset by default. The island takes it from Windows like any key of its
     /// settings (`island/hotkeys.rs`).
     Hotkey,
@@ -98,6 +109,31 @@ impl Values {
                         (FieldKind::Text { default }, _) => Value::String(default.clone()),
                         (FieldKind::Lookup, Some(v @ Value::String(_))) => v.clone(),
                         (FieldKind::Lookup, _) => Value::String(String::new()),
+                        (FieldKind::Lookups { max }, Some(Value::Array(items))) => Value::Array(
+                            items
+                                .iter()
+                                .filter(|v| v.as_str().is_some_and(|s| !s.is_empty()))
+                                .take(usize::from(*max))
+                                .cloned()
+                                .collect(),
+                        ),
+                        (FieldKind::Lookups { .. }, _) => Value::Array(Vec::new()),
+                        // A string is a number stored before the field was one (a choice).
+                        (
+                            FieldKind::Number {
+                                min, max, default, ..
+                            },
+                            stored,
+                        ) => {
+                            let n = match stored {
+                                Some(Value::Number(n)) => n.as_u64(),
+                                Some(Value::String(s)) => s.parse().ok(),
+                                _ => None,
+                            };
+                            let fits =
+                                n.filter(|n| (u64::from(*min)..=u64::from(*max)).contains(n));
+                            Value::from(fits.unwrap_or(u64::from(*default)))
+                        }
                         (FieldKind::Hotkey, Some(v))
                             if serde_json::from_value::<Hotkey>(v.clone()).is_ok() =>
                         {
@@ -121,6 +157,16 @@ impl Values {
 
     pub fn text(&self, key: &str) -> &str {
         self.choice(key)
+    }
+
+    pub fn number(&self, key: &str) -> u64 {
+        self.get(key).as_u64().unwrap_or_default()
+    }
+
+    pub fn lookups(&self, key: &str) -> Vec<&str> {
+        self.get(key).as_array().map_or_else(Vec::new, |items| {
+            items.iter().filter_map(|v| v.as_str()).collect()
+        })
     }
 
     pub fn hotkey(&self, key: &str) -> Option<Hotkey> {
@@ -171,7 +217,31 @@ mod tests {
             ),
             field("key", FieldKind::Hotkey),
             field("place", FieldKind::Lookup),
+            field("cities", FieldKind::Lookups { max: 3 }),
+            field(
+                "snooze",
+                FieldKind::Number {
+                    min: 1,
+                    max: 20,
+                    default: 10,
+                    unit: String::new(),
+                },
+            ),
         ]
+    }
+
+    #[test]
+    fn a_number_is_held_to_its_range_and_reads_its_old_string() {
+        let v = |stored| Values::resolve(&fields(), Some(&prefs(stored))).number("snooze");
+        assert_eq!(v(json!({ "snooze": 7 })), 7);
+        assert_eq!(
+            v(json!({ "snooze": "15" })),
+            15,
+            "a choice stored it as text"
+        );
+        assert_eq!(v(json!({ "snooze": 40 })), 10);
+        assert_eq!(v(json!({ "snooze": -1 })), 10);
+        assert_eq!(Values::resolve(&fields(), None).number("snooze"), 10);
     }
 
     fn prefs(values: Value) -> Prefs {
@@ -186,6 +256,20 @@ mod tests {
         assert_eq!(v.text("city"), "");
         assert_eq!(v.hotkey("key"), None);
         assert_eq!(v.text("place"), "");
+        assert!(v.lookups("cities").is_empty());
+    }
+
+    #[test]
+    fn a_list_of_items_keeps_its_order_and_its_limit() {
+        let p = prefs(json!({ "cities": ["Tokyo", 5, "", "Lisbon", "Kyiv", "Oslo"] }));
+        let v = Values::resolve(&fields(), Some(&p));
+        assert_eq!(v.lookups("cities"), ["Tokyo", "Lisbon", "Kyiv"]);
+        let p = prefs(json!({ "cities": "Tokyo" }));
+        assert!(
+            Values::resolve(&fields(), Some(&p))
+                .lookups("cities")
+                .is_empty()
+        );
     }
 
     #[test]

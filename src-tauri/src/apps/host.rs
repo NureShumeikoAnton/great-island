@@ -29,8 +29,11 @@ pub fn admit(manifest: &Manifest, effect: &Effect) -> Result<(), Refusal> {
         | Effect::After { .. }
         | Effect::Every { .. }
         | Effect::Stop { .. }
+        | Effect::Withdraw { .. }
         | Effect::Save
-        | Effect::Close => Ok(()),
+        | Effect::Close
+        | Effect::Preview(_)
+        | Effect::OpenSettings => Ok(()),
     }
 }
 
@@ -115,8 +118,10 @@ mod tests {
             short: String::new(),
             icon: Icon::Calculator,
             kind,
+            regions: crate::region::Regions::Everywhere,
             keyboard: false,
             lifetime: crate::apps::Lifetime::Island,
+            close_away_ms: None,
             fields: Vec::new(),
         }
     }

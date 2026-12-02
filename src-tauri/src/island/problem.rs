@@ -126,8 +126,11 @@ impl App {
     fn show_problem(&mut self, fault: Fault, replay: bool) {
         let now = self.now_ms();
         let level = fault.level();
-        // The answer to a press in the menu must not wait for the menu to close.
-        self.close_menu();
+        // The answer to a press in the menu must not wait for the menu to close. An app's page
+        // stays: the user is working in it, and the notice waits for it to close.
+        if !self.app_open() {
+            self.close_menu();
+        }
         // One problem at a time: the new one takes the place of the old.
         if let Some(old) = self.problems.shown.take()
             && !old.seen
@@ -188,8 +191,9 @@ impl App {
 
     pub(super) fn on_replay(&mut self) {
         self.kill_timer(timers::REPLAY);
-        // A fresh problem is on the island: the missed ones wait for the next visit.
-        if self.problems.shown.is_some() {
+        // A fresh problem is on the island, or an app's page is open: the missed ones wait for the
+        // next visit.
+        if self.problems.shown.is_some() || self.app_open() {
             return;
         }
         if let Some(fault) = self.problems.missed.pop_front() {

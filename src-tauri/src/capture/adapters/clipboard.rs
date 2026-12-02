@@ -1,5 +1,5 @@
 //! Windows clipboard on behalf of a window: a picture as a DIB, which every program understands,
-//! a file as Explorer puts it (CF_HDROP), and text.
+//! a file as Explorer puts it (CF_HDROP), and text, both ways.
 
 use super::super::Image;
 use crate::fault::{Cause, Failed};
@@ -9,7 +9,9 @@ use windows::{
         Foundation::{GlobalFree, HANDLE, HGLOBAL, HWND},
         Graphics::Gdi::{BI_RGB, BITMAPINFOHEADER},
         System::{
-            DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData},
+            DataExchange::{
+                CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+            },
             Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
             Ole::{CF_DIB, CF_HDROP, CF_UNICODETEXT},
         },
@@ -43,6 +45,33 @@ impl SystemClipboard {
             .and_then(|memory| give(self.owner, CF_UNICODETEXT.0 as u32, memory))
         };
         result.map_err(busy)
+    }
+
+    /// The text on the clipboard; empty — there is none.
+    pub fn text(&mut self) -> std::result::Result<String, Failed> {
+        unsafe {
+            open(self.owner).map_err(busy)?;
+            let read = (|| {
+                let Ok(handle) = GetClipboardData(CF_UNICODETEXT.0 as u32) else {
+                    return Ok(String::new());
+                };
+                let memory = HGLOBAL(handle.0);
+                let start = GlobalLock(memory) as *const u16;
+                if start.is_null() {
+                    return Err(Error::from_thread());
+                }
+                let mut len = 0;
+                while *start.add(len) != 0 {
+                    len += 1;
+                }
+                let text = String::from_utf16_lossy(std::slice::from_raw_parts(start, len));
+                let _ = GlobalUnlock(memory);
+                Ok(text)
+            })();
+            // Closed in any case: an open clipboard blocks every other program.
+            let _ = CloseClipboard();
+            read.map_err(busy)
+        }
     }
 
     pub fn put_file(&mut self, path: &Path) -> std::result::Result<(), Failed> {
@@ -114,9 +143,9 @@ unsafe fn dib(image: &Image) -> Result<HGLOBAL> {
     }
 }
 
-unsafe fn give(owner: HWND, format: u32, memory: HGLOBAL) -> Result<()> {
+/// The clipboard may be briefly held by another program: tried several times.
+unsafe fn open(owner: HWND) -> Result<()> {
     unsafe {
-        // The clipboard may be briefly held by another program: try several times.
         let mut opened = OpenClipboard(Some(owner));
         for _ in 0..5 {
             if opened.is_ok() {
@@ -125,7 +154,13 @@ unsafe fn give(owner: HWND, format: u32, memory: HGLOBAL) -> Result<()> {
             std::thread::sleep(Duration::from_millis(10));
             opened = OpenClipboard(Some(owner));
         }
-        if let Err(e) = opened {
+        opened
+    }
+}
+
+unsafe fn give(owner: HWND, format: u32, memory: HGLOBAL) -> Result<()> {
+    unsafe {
+        if let Err(e) = open(owner) {
             let _ = GlobalFree(Some(memory));
             return Err(e);
         }

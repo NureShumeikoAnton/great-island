@@ -216,6 +216,35 @@ export function NumberRow({
   );
 }
 
+/** A whole number stepped by − and +, the unit after it; a step past the range does nothing. */
+export function Stepper({
+  value,
+  min,
+  max,
+  unit,
+  onChange,
+}: {
+  value: number;
+  min: number;
+  max: number;
+  unit: string;
+  onChange: (value: number) => void;
+}) {
+  return (
+    <div className="stepper">
+      <button disabled={value <= min} onClick={() => onChange(Math.max(min, value - 1))} aria-label="−">
+        −
+      </button>
+      <span>
+        {value} {unit}
+      </span>
+      <button disabled={value >= max} onClick={() => onChange(Math.min(max, value + 1))} aria-label="+">
+        +
+      </button>
+    </div>
+  );
+}
+
 /** A small action in a row, in the accent color. */
 export function Mini({ onClick, children }: { onClick: () => void; children: ReactNode }) {
   return (
