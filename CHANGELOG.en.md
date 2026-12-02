@@ -5,6 +5,22 @@ New entries go at the top under "Unreleased" and move under a version number whe
 
 ## Unreleased
 
+## 0.10.2 — 2026-12-02
+
+### Added
+
+- The "Instant replay" app: the last minutes of the screen are saved as a video by a key.
+- Settings window: a "For developers" section with an instant replay test that saves a report.
+
+### Changed
+
+- The row of apps scrolls sideways when the apps don't fit.
+
+### Fixed
+
+- The position of the text in the update window.
+- Settings window: the apps' switches stand in one column, the rows' lines under their names are no longer cut.
+
 ## 0.10.1 — 2026-12-02
 
 ### Added

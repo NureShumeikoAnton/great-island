@@ -50,8 +50,13 @@ export function Row({ icon, label, sub, value, opens, external, onClick, classNa
         {sub && <small>{sub}</small>}
       </span>
       {value !== undefined && <span className="val">{value}</span>}
+      {opens && children !== undefined && (
+        <span className="chev">
+          <Glyph name="chevron" size={16} />
+        </span>
+      )}
       {children}
-      {opens && (
+      {opens && children === undefined && (
         <span className="chev">
           <Glyph name="chevron" size={16} />
         </span>

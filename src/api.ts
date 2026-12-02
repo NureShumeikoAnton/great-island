@@ -87,7 +87,7 @@ export interface AppPrefs {
 export interface AppView {
   id: string;
   title: string;
-  icon: "calculator" | "siren" | "clock";
+  icon: "calculator" | "siren" | "clock" | "replay";
   /** A connector's service: its terms are confirmed before it is turned on. */
   connector: ServiceView | null;
   onByDefault: boolean;
@@ -228,7 +228,13 @@ export interface UpdateView {
   checkedAt: number | null;
 }
 
-export type UpdateCommand = "check" | "openWindow" | "install" | "postpone" | "skip";
+export interface ReplayTestView {
+  running: boolean;
+  /** A finished report is there to show. */
+  ready: boolean;
+}
+
+export type UpdateCommand ="check" | "openWindow" | "install" | "postpone" | "skip";
 
 export const api = {
   getSettings: () => invoke<Settings>("get_settings"),
@@ -261,6 +267,10 @@ export const api = {
   clearJournal: () => invoke<void>("clear_journal"),
   appInfo: () => invoke<AppInfo>("app_info"),
   openProjectPage: (page: "home" | "license" | "changes") => invoke<boolean>("open_project_page", { page }),
+  replayTestStatus: () => invoke<ReplayTestView>("replay_test_status"),
+  /** False: the test could not be started. */
+  startReplayTest: () => invoke<boolean>("start_replay_test"),
+  showReplayTest: () => invoke<boolean>("show_replay_test"),
   // Updates: the island does the work; "About" reads the status and sends commands.
   updateStatus: () => invoke<UpdateView>("update_status"),
   /** False: there is no island to hear it. */

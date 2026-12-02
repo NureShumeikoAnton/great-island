@@ -16,8 +16,9 @@ use crate::{
     capture::adapters::free_name,
     fault::{Failed, Fault, What},
     files::open::{folder, stem, video_replaced},
-    montage::adapters::{Session, video_device, writer},
-    record::Take,
+    mf::Session,
+    montage::adapters::{video_device, writer},
+    capture::video::Take,
 };
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver};
@@ -171,7 +172,7 @@ impl App {
         if watched && let Some(watching) = &mut self.watch.watching {
             watching.clip.take = take;
         } else if replaced
-            && let Some(clip) = &mut self.recording.clip
+            && let Some(clip) = &mut self.clip
             && clip.take.path() == saving.source
         {
             clip.take = take;

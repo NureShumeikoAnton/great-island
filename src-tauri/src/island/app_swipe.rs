@@ -14,15 +14,15 @@ use windows::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
 /// A move this far, mostly sideways, starts the drag.
 const START: f32 = 8.0;
 
-pub(super) struct RowDrag {
+pub(super) struct SwipeDrag {
     row: usize,
     from: (f32, f32),
     dragging: bool,
 }
 
 impl App {
-    pub(super) fn row_press(&mut self, x: f32, y: f32) {
-        self.apps.drag = self.scene.swipe_under(x, y).map(|row| RowDrag {
+    pub(super) fn swipe_press(&mut self, x: f32, y: f32) {
+        self.apps.swipe = self.scene.swipe_under(x, y).map(|row| SwipeDrag {
             row,
             from: (x, y),
             dragging: false,
@@ -30,14 +30,14 @@ impl App {
     }
 
     /// `true` — the move is the drag's: nothing else is asked.
-    pub(super) fn row_move(&mut self, x: f32, y: f32) -> bool {
-        let Some(drag) = &mut self.apps.drag else {
+    pub(super) fn swipe_move(&mut self, x: f32, y: f32) -> bool {
+        let Some(drag) = &mut self.apps.swipe else {
             return false;
         };
         let (dx, dy) = (x - drag.from.0, y - drag.from.1);
         if !drag.dragging {
             if dy.abs() > START && dy.abs() >= dx.abs() {
-                self.apps.drag = None;
+                self.apps.swipe = None;
                 return false;
             }
             if dx.abs() <= START || dx.abs() < 2.0 * dy.abs() {
@@ -55,8 +55,8 @@ impl App {
     }
 
     /// `true` — the release was the drag's.
-    pub(super) fn row_release(&mut self, x: f32) -> bool {
-        let Some(drag) = self.apps.drag.take() else {
+    pub(super) fn swipe_release(&mut self, x: f32) -> bool {
+        let Some(drag) = self.apps.swipe.take() else {
             return false;
         };
         if !drag.dragging {
@@ -77,8 +77,8 @@ impl App {
     }
 
     /// The mouse was taken away mid-drag: the row goes back.
-    pub(super) fn row_cancel(&mut self) {
-        if let Some(drag) = self.apps.drag.take()
+    pub(super) fn swipe_cancel(&mut self) {
+        if let Some(drag) = self.apps.swipe.take()
             && drag.dragging
         {
             log(self.scene.settle_row(drag.row));

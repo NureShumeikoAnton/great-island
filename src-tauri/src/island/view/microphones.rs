@@ -7,10 +7,12 @@ use super::super::glyph::Glyph;
 use super::panel::{FILL, FILL_HOVER, INNER, KNOB, PAD, PanelModel, Parts, SLIDE, WIDTH, bold};
 use super::{Button, Content, Hit, MUTED, Model, Rect, Scene, TEXT, snap, style};
 use crate::lang::tr;
-use crate::record::{
-    meter::BARS,
-    panel::{Page, Press},
-    sound::Sound,
+use crate::{
+    capture::sound::Sound,
+    record::{
+        meter::BARS,
+        panel::{Page, Press},
+    },
 };
 use windows::{
     UI::Composition::{ContainerVisual, Visual},

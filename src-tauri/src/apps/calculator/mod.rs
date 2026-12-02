@@ -177,7 +177,9 @@ impl Applet for Calculator {
             | Event::Fetched { .. }
             | Event::Values
             | Event::Clock
-            | Event::Edited { .. } => Vec::new(),
+            | Event::Edited { .. }
+            | Event::Hotkey(_)
+            | Event::Replay(_) => Vec::new(),
         }
     }
 }

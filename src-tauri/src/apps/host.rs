@@ -33,7 +33,8 @@ pub fn admit(manifest: &Manifest, effect: &Effect) -> Result<(), Refusal> {
         | Effect::Save
         | Effect::Close
         | Effect::Preview(_)
-        | Effect::OpenSettings => Ok(()),
+        | Effect::OpenSettings
+        | Effect::Replay(_) => Ok(()),
     }
 }
 

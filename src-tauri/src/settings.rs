@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(old.volume, 0.3);
         assert_eq!(old.record.countdown.seconds(), 3);
         assert!(!old.record.fade);
-        assert_eq!(old.record.sound, crate::record::sound::Sound::Both);
+        assert_eq!(old.record.sound, crate::capture::sound::Sound::Both);
         let text = serde_json::to_string(&old).expect("writes");
         assert!(text.contains(r#""recordSound":"both""#), "{text}");
         assert!(!text.contains(r#""record":"#), "{text}");

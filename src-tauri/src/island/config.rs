@@ -51,6 +51,7 @@ impl App {
         self.sync_devices();
         self.sync_explorer();
         self.sync_apps();
+        self.sync_replay();
         self.relayout();
         self.on_reminder_events(&events);
         self.sync_visibility();

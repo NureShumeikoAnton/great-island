@@ -1,17 +1,63 @@
-//! Sound in a recording: what is recorded, and how the packets of each input become one
-//! track in recorded time.
+//! Sound in a recording or the instant replay: what is recorded, and how the packets of each
+//! input become one track in recorded time.
 //!
 //! Inputs hand over packets stamped with the moment their first frame was heard. A [`Lane`]
 //! lays one input on the timeline: a gap becomes silence, a late overlap is dropped. The
 //! [`Track`] adds the lanes up and cuts the pauses out, so it runs in the same time as the
 //! video. Everything is 48 kHz, stereo, 16 bit, interleaved.
 
-use super::choice::Balance;
-use serde::{Deserialize, Serialize};
+use super::video::SECOND;
+use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::VecDeque;
 
 pub const RATE: u32 = 48_000;
 pub const CHANNELS: usize = 2;
+/// AAC at its lowest rate: enough for speech and system sounds.
+pub const SOUND_BITRATE: u32 = 96_000;
+
+/// The track is mixed this far behind the present: packets arrive a few ms after they were
+/// heard, and the slower input must be in before its part is mixed.
+pub const MIX_LAG: u64 = SECOND / 5;
+pub const MIX_EVERY: u64 = SECOND / 4;
+
+/// The microphone against the computer's sound when both are recorded, in tenths:
+/// -10 — only the voice, 0 — as they are, 10 — only the computer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Balance(i8);
+
+impl Balance {
+    const STEPS: i8 = 10;
+
+    /// From a slider position, 0 (the voice end) to 1 (the computer end).
+    pub fn at(fraction: f32) -> Self {
+        let steps = f32::from(Self::STEPS);
+        Self(((fraction.clamp(0.0, 1.0) * 2.0 - 1.0) * steps).round() as i8)
+    }
+
+    pub fn fraction(self) -> f32 {
+        (f32::from(self.0) / f32::from(Self::STEPS) + 1.0) / 2.0
+    }
+
+    /// How loud the computer and the microphone go into the mix: the side the slider
+    /// moves to stays whole, the other one gets quieter.
+    pub fn gains(self) -> (f32, f32) {
+        let k = f32::from(self.0) / f32::from(Self::STEPS);
+        if k < 0.0 {
+            (1.0 + k, 1.0)
+        } else {
+            (1.0, 1.0 - k)
+        }
+    }
+}
+
+/// Anything out of range is pulled back to it; a value that isn't a number is the middle.
+impl<'de> Deserialize<'de> for Balance {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let value = f64::deserialize(deserializer).unwrap_or(0.0);
+        let steps = f64::from(Self::STEPS);
+        Ok(Self(value.round().clamp(-steps, steps) as i8))
+    }
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -60,7 +106,12 @@ impl Input {
 
 /// Frames in `ticks` of 100 ns.
 pub fn frames(ticks: u64) -> u64 {
-    ticks * u64::from(RATE) / 10_000_000
+    ticks * u64::from(RATE) / SECOND
+}
+
+/// The time of `frames` sound frames, in 100 ns.
+pub fn time_of(frames: u64) -> u64 {
+    frames * SECOND / u64::from(RATE)
 }
 
 /// Stamps jitter by a few milliseconds. Past this the input really jumped (lost data, a

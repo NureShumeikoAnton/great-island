@@ -115,6 +115,28 @@ pub enum Node {
         /// Under the arrows; empty — none.
         unit: String,
     },
+    /// A large round switch, as the recording panel's start, with a ring round it that fills as
+    /// `fill` goes from 0 to 1: how much of something is gathered, and its two lines beside it.
+    /// Off it is dark; on and `busy` it is lit; on and waiting it is grey and its ring pale. It
+    /// takes the row's width that is left.
+    Toggle {
+        title: String,
+        text: String,
+        symbol: Symbol,
+        on: bool,
+        busy: bool,
+        fill: f32,
+        action: Action,
+    },
+    /// A round key with a sign, the recording panel's size.
+    Round {
+        symbol: Symbol,
+        action: Action,
+        state: State,
+    },
+    /// A slider with a dot per step, as wide as its row. A press on a step, or the wheel over
+    /// it, comes back as that step's action.
+    Steps { steps: Vec<Action>, chosen: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,6 +189,10 @@ pub enum Symbol {
     Again,
     /// A stopwatch's lap.
     Flag,
+    /// Back in time: an arrow round a dot (the instant replay).
+    Replay,
+    /// Into a file: an arrow down onto a line.
+    Save,
 }
 
 /// The color of news by what it means; the island picks the shades.
@@ -310,6 +336,12 @@ impl Node {
             Self::Spin {
                 up, down, choose, ..
             } => found.extend([*up, *choose, *down]),
+            Self::Toggle { action, .. } => found.push(*action),
+            Self::Round {
+                state: State::Off, ..
+            } => {}
+            Self::Round { action, .. } => found.push(*action),
+            Self::Steps { steps, .. } => found.extend(steps),
             Self::Text { .. }
             | Self::Progress(_)
             | Self::Spacer

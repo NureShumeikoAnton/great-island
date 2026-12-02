@@ -9,6 +9,7 @@ use crate::{
     capture::Image,
     fault::{Cause, Failed},
     gpu::{self, Card},
+    mf::{self, Started},
 };
 use std::{cell::Cell, os::windows::ffi::OsStrExt, path::Path};
 use windows::{
@@ -16,7 +17,7 @@ use windows::{
         Foundation::{HANDLE, RECT},
         Graphics::{Direct3D11::ID3D11Device, Dxgi::Common::DXGI_FORMAT_B8G8R8A8_UNORM},
         Media::MediaFoundation::{
-            CLSID_MFMediaEngineClassFactory, IMFAttributes, IMFMediaEngine,
+            CLSID_MFMediaEngineClassFactory, IMFMediaEngine,
             IMFMediaEngineClassFactory, IMFMediaEngineEx, IMFMediaEngineNotify,
             IMFMediaEngineNotify_Impl, MF_MEDIA_ENGINE_CALLBACK, MF_MEDIA_ENGINE_DXGI_MANAGER,
             MF_MEDIA_ENGINE_ERR, MF_MEDIA_ENGINE_ERR_DECODE, MF_MEDIA_ENGINE_ERR_NETWORK,
@@ -27,8 +28,7 @@ use windows::{
             MF_MEDIA_ENGINE_EVENT_RESOURCELOST, MF_MEDIA_ENGINE_EVENT_SEEKED,
             MF_MEDIA_ENGINE_EVENT_STREAMRENDERINGERROR, MF_MEDIA_ENGINE_EVENT_TIMEUPDATE,
             MF_MEDIA_ENGINE_SEEK_MODE_APPROXIMATE, MF_MEDIA_ENGINE_SEEK_MODE_NORMAL,
-            MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT, MF_VERSION, MFCreateAttributes,
-            MFSTARTUP_NOSOCKET, MFShutdown, MFStartup,
+            MF_MEDIA_ENGINE_VIDEO_OUTPUT_FORMAT,
         },
         System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance},
     },
@@ -82,9 +82,7 @@ impl Video {
             send: Box::new(notify),
         }
         .into();
-        let mut attributes: Option<IMFAttributes> = None;
-        unsafe { MFCreateAttributes(&mut attributes, 3)? };
-        let attributes = attributes.ok_or_else(Error::empty)?;
+        let attributes = mf::attributes(3)?;
         let engine = unsafe {
             attributes.SetUnknown(&MF_MEDIA_ENGINE_CALLBACK, &callback)?;
             attributes.SetUnknown(&MF_MEDIA_ENGINE_DXGI_MANAGER, &card.manager)?;
@@ -260,23 +258,6 @@ fn failure(note: Note) -> Failed {
         _ => Cause::Unknown,
     };
     Failed::because(cause, format!("media engine error {}", note.param1))
-}
-
-struct Started;
-
-impl Started {
-    fn new() -> Result<Self> {
-        unsafe { MFStartup(MF_VERSION, MFSTARTUP_NOSOCKET)? };
-        Ok(Self)
-    }
-}
-
-impl Drop for Started {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = MFShutdown();
-        }
-    }
 }
 
 #[implement(IMFMediaEngineNotify)]

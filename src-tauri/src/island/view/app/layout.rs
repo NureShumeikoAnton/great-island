@@ -12,7 +12,7 @@ pub(super) const PAD: f32 = 14.0;
 /// The ‹ and the app's title over the page.
 pub(super) const BAR: f32 = 24.0;
 const BAR_GAP: f32 = 10.0;
-const GAP: f32 = 8.0;
+pub(super) const GAP: f32 = 8.0;
 const KEY: f32 = 44.0;
 const STRETCHED_KEY_MIN: f32 = 36.0;
 const PROGRESS: f32 = 4.0;
@@ -29,6 +29,10 @@ pub(super) const SPIN_ARROW: f32 = 22.0;
 pub(super) const SPIN_VALUE: f32 = 62.0;
 pub(super) const SPIN_GAP: f32 = 4.0;
 pub(super) const SPIN: f32 = 2.0 * SPIN_ARROW + SPIN_VALUE + 2.0 * SPIN_GAP;
+/// The recording panel's sizes: its start circle, its round keys, its small segments.
+pub(super) const TOGGLE: f32 = 48.0;
+pub(super) const ROUND: f32 = 36.0;
+pub(super) const STEPS: f32 = 28.0;
 
 fn line(style: Style) -> f32 {
     match style {
@@ -70,6 +74,7 @@ fn shares(x: f32, w: f32, n: usize) -> impl Iterator<Item = (f32, f32)> {
 fn own_width(node: &Node, room: &Room) -> Option<f32> {
     match node {
         Node::Switch { .. } => Some(SWITCH_W),
+        Node::Round { .. } => Some(ROUND),
         Node::Dial { size, .. } => Some(dial_size(*size)),
         Node::Text {
             text,
@@ -112,6 +117,9 @@ fn height(node: &Node, room: &Room) -> f32 {
         Node::Dial { size, .. } => dial_size(*size),
         Node::Field { .. } => field::HEIGHT,
         Node::Spin { .. } => SPIN,
+        Node::Toggle { .. } => TOGGLE,
+        Node::Round { .. } => ROUND,
+        Node::Steps { .. } => STEPS,
         Node::Column(_)
         | Node::Row(_)
         | Node::Grid { .. }
@@ -306,6 +314,12 @@ pub(in super::super) fn shape(node: &Node) -> String {
             unit,
             ..
         } => format!("U{}{}{}{unit}", up.0, down.0, choose.0),
+        Node::Toggle { symbol, action, .. } => format!("O{symbol:?}{}", action.0),
+        Node::Round { symbol, action, .. } => format!("Q{symbol:?}{}", action.0),
+        Node::Steps { steps, .. } => {
+            let s: Vec<String> = steps.iter().map(|a| a.0.to_string()).collect();
+            format!("V[{}]", s.join(","))
+        }
     }
 }
 

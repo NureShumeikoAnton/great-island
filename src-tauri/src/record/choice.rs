@@ -1,67 +1,11 @@
 //! What the next recording will be like: the choices of the pre-start panel. They are kept in
 //! the settings file; only the island changes them.
 
-use super::sound::Sound;
+use crate::capture::{
+    sound::{Balance, Sound},
+    video::{Codec, Format, Quality, Rate, Recipe},
+};
 use serde::{Deserialize, Deserializer, Serialize};
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Quality {
-    Medium,
-    Low,
-    /// Also what an unknown value becomes (serde wants that variant last).
-    #[default]
-    #[serde(other)]
-    High,
-}
-
-impl Quality {
-    /// Left to right in the panel: from the smallest file up.
-    pub const ALL: [Self; 3] = [Self::Low, Self::Medium, Self::High];
-
-    /// How many times smaller the video is than the screen.
-    pub fn shrink(self) -> f32 {
-        match self {
-            Self::High => 1.0,
-            Self::Medium => 4.0 / 3.0,
-            Self::Low => 2.0,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Codec {
-    Hevc,
-    #[default]
-    #[serde(other)]
-    H264,
-}
-
-impl Codec {
-    pub const ALL: [Self; 2] = [Self::H264, Self::Hevc];
-}
-
-/// Frames per second.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Rate {
-    #[serde(rename = "60")]
-    Sixty,
-    #[default]
-    #[serde(rename = "30", other)]
-    Thirty,
-}
-
-impl Rate {
-    pub const ALL: [Self; 2] = [Self::Thirty, Self::Sixty];
-
-    pub fn fps(self) -> u32 {
-        match self {
-            Self::Thirty => 30,
-            Self::Sixty => 60,
-        }
-    }
-}
 
 /// Seconds before the recording starts; 0 = at once.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
@@ -128,45 +72,6 @@ pub struct Choice {
     pub balance: Balance,
 }
 
-/// The microphone against the computer's sound when both are recorded, in tenths:
-/// -10 — only the voice, 0 — as they are, 10 — only the computer.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub struct Balance(i8);
-
-impl Balance {
-    const STEPS: i8 = 10;
-
-    /// From a slider position, 0 (the voice end) to 1 (the computer end).
-    pub fn at(fraction: f32) -> Self {
-        let steps = f32::from(Self::STEPS);
-        Self(((fraction.clamp(0.0, 1.0) * 2.0 - 1.0) * steps).round() as i8)
-    }
-
-    pub fn fraction(self) -> f32 {
-        (f32::from(self.0) / f32::from(Self::STEPS) + 1.0) / 2.0
-    }
-
-    /// How loud the computer and the microphone go into the mix: the side the slider
-    /// moves to stays whole, the other one gets quieter.
-    pub fn gains(self) -> (f32, f32) {
-        let k = f32::from(self.0) / f32::from(Self::STEPS);
-        if k < 0.0 {
-            (1.0 + k, 1.0)
-        } else {
-            (1.0, 1.0 - k)
-        }
-    }
-}
-
-/// Anything out of range is pulled back to it; a value that isn't a number is the middle.
-impl<'de> Deserialize<'de> for Balance {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let value = f64::deserialize(deserializer).unwrap_or(0.0);
-        let steps = f64::from(Self::STEPS);
-        Ok(Self(value.round().clamp(-steps, steps) as i8))
-    }
-}
-
 impl Default for Choice {
     fn default() -> Self {
         Self {
@@ -178,6 +83,23 @@ impl Default for Choice {
             rate: Rate::default(),
             microphone: None,
             balance: Balance::default(),
+        }
+    }
+}
+
+impl Choice {
+    /// What the video itself is made with; the countdown and the dissolve are the recording's
+    /// own.
+    pub fn recipe(&self) -> Recipe {
+        Recipe {
+            format: Format {
+                quality: self.quality,
+                rate: self.rate,
+                codec: self.codec,
+            },
+            sound: self.sound,
+            microphone: self.microphone.clone(),
+            balance: self.balance,
         }
     }
 }
@@ -230,6 +152,22 @@ mod tests {
     }
 
     #[test]
+    fn the_recordings_own_choices_stay_out_of_the_recipe() {
+        let choice = Choice::default();
+        let own = Choice {
+            countdown: Countdown::default().next(),
+            fade: !choice.fade,
+            ..choice.clone()
+        };
+        assert_eq!(own.recipe(), choice.recipe(), "the replay keeps its buffer");
+        let other = Choice {
+            quality: Quality::Low,
+            ..choice.clone()
+        };
+        assert_ne!(other.recipe(), choice.recipe(), "the replay starts over");
+    }
+
+    #[test]
     fn unknown_words_fall_back_one_by_one() {
         let choice = read(
             r#"{"recordQuality":"ultra","recordCodec":"av1","recordRate":"120","recordFade":false}"#,
@@ -251,13 +189,5 @@ mod tests {
         assert_eq!(voice.fraction(), 0.25);
         assert_eq!(read(r#"{"recordBalance":40}"#).balance, Balance::at(1.0));
         assert_eq!(read(r#"{"recordBalance":-3}"#).balance.gains().0, 0.7);
-    }
-
-    #[test]
-    fn quality_divides_the_screen() {
-        assert_eq!(Quality::High.shrink(), 1.0);
-        assert_eq!((2560.0 / Quality::Medium.shrink()).round(), 1920.0);
-        assert_eq!(Quality::Low.shrink(), 2.0);
-        assert_eq!(Rate::Sixty.fps(), 60);
     }
 }

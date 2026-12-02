@@ -143,6 +143,10 @@ pub enum Glyph {
     ClockFace,
     ChevronUp,
     Flag,
+    /// The instant replay: an arrow back round a dot.
+    InstantReplay,
+    /// Into a file: an arrow down onto a tray.
+    Save,
     // Signs on an app's keys (`apps::ui::Symbol`), viewBox 20.
     Backspace,
 }
@@ -837,6 +841,25 @@ impl Glyph {
                 Rect(9.2, 7.6, 1.6, 4.8, 0.8),
                 Circle(10.0, 14.2, 0.95),
             ],
+            Self::InstantReplay => &[
+                Line(&[Move(4.0, 10.5), ArcCcwLarge(10.0, 4.5, 6.0)], 1.7),
+                Line(&[Move(12.2, 2.4), To(10.0, 4.5), To(12.2, 6.6)], 1.7),
+                Circle(10.0, 10.5, 1.8),
+            ],
+            Self::Save => &[Line(
+                &[
+                    Move(10.0, 2.8),
+                    To(10.0, 11.8),
+                    Move(6.4, 8.4),
+                    To(10.0, 12.0),
+                    To(13.6, 8.4),
+                    Move(3.4, 12.6),
+                    To(3.4, 16.8),
+                    To(16.6, 16.8),
+                    To(16.6, 12.6),
+                ],
+                1.9,
+            )],
             Self::Backspace => &[
                 Line(
                     &[

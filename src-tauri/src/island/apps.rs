@@ -26,7 +26,8 @@
 use super::{
     App,
     app_field::Presses,
-    app_swipe::RowDrag,
+    app_row::RowScroll,
+    app_swipe::SwipeDrag,
     timers,
     view::{AppTile, FieldEdit},
     window::WM_APPS,
@@ -70,8 +71,15 @@ pub(super) struct Apps {
     pub(super) edit: Option<FieldEdit>,
     /// How far the page's list is scrolled.
     pub(super) scroll: f32,
+    /// How far the row of tiles is scrolled.
+    pub(super) row_scroll: f32,
     pub(super) presses: Presses,
-    pub(super) drag: Option<RowDrag>,
+    /// A row of the page's list is pressed, maybe to be swiped away.
+    pub(super) swipe: Option<SwipeDrag>,
+    /// The row of tiles is pressed, maybe to be dragged sideways.
+    pub(super) row_drag: Option<RowScroll>,
+    /// The page's slider of steps is held: the step it stands on now.
+    pub(super) stepping: Option<crate::apps::ui::Action>,
     /// The window that had the keyboard before a page took it, as a number.
     focus_back: Option<isize>,
     /// The page was opened from the ribbon: the ‹ goes back there, not to the row.
@@ -105,8 +113,11 @@ impl Default for Apps {
             open: None,
             edit: None,
             scroll: 0.0,
+            row_scroll: 0.0,
             presses: Presses::default(),
-            drag: None,
+            swipe: None,
+            row_drag: None,
+            stepping: None,
             focus_back: None,
             from_ribbon: false,
             timers: Timers::default(),
@@ -118,6 +129,7 @@ impl Default for Apps {
 /// What the scene needs from the apps, copied: see `render::ViewInput`.
 pub(super) struct AppsInput {
     pub(super) tiles: Vec<AppTile>,
+    pub(super) row_scroll: f32,
     pub(super) page: Option<PageInput>,
 }
 
@@ -199,7 +211,30 @@ impl App {
         for (i, event) in started {
             self.send_to(i, event);
         }
+        self.sync_app_keys();
         self.sync_live();
+    }
+
+    /// The global keys the apps that are on have set: (app, field, key), in the row's order.
+    pub(super) fn app_hotkeys(&self) -> Vec<(&'static str, &'static str, crate::hotkey::Hotkey)> {
+        let mut keys = Vec::new();
+        for slot in &self.apps.list {
+            for field in slot.app.manifest().fields {
+                if field.kind == crate::apps::prefs::FieldKind::Hotkey
+                    && let Some(key) = slot.values.hotkey(field.key)
+                {
+                    keys.push((slot.id, field.key, key));
+                }
+            }
+        }
+        keys
+    }
+
+    /// An app's global key was pressed.
+    pub(super) fn on_app_hotkey(&mut self, app: &'static str, field: &'static str) {
+        if let Some(i) = self.apps.list.iter().position(|s| s.id == app) {
+            self.app_event(i, Event::Hotkey(field));
+        }
     }
 
     pub(super) fn has_apps(&self) -> bool {
@@ -270,7 +305,11 @@ impl App {
                 edit: self.apps.edit,
             }
         });
-        AppsInput { tiles, page }
+        AppsInput {
+            tiles,
+            row_scroll: self.apps.row_scroll,
+            page,
+        }
     }
 
     pub(super) fn launch_app(&mut self, index: usize) {
@@ -351,7 +390,7 @@ impl App {
         self.apps.scroll = 0.0;
         self.apps.edit = None;
         self.apps.presses.selecting = false;
-        self.apps.drag = None;
+        self.apps.swipe = None;
         self.give_keyboard_back();
         catalog::after_page(&mut self.apps.list[i].app);
     }
@@ -587,6 +626,7 @@ impl App {
                     self.close_menu();
                     self.open_settings_on(Some(StartPage::Apps));
                 }
+                Effect::Replay(order) => self.on_replay_order(order),
             }
         }
     }
@@ -649,5 +689,6 @@ fn effect_name(effect: &Effect) -> &'static str {
         Effect::Close => "Close",
         Effect::Preview(_) => "Preview",
         Effect::OpenSettings => "OpenSettings",
+        Effect::Replay(_) => "Replay",
     }
 }

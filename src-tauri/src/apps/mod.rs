@@ -17,6 +17,7 @@ pub mod clock;
 pub mod host;
 pub mod net;
 pub mod prefs;
+pub mod replay;
 pub mod time;
 pub mod ui;
 
@@ -86,6 +87,7 @@ pub enum Icon {
     Calculator,
     Siren,
     Clock,
+    Replay,
 }
 
 pub struct Context<'a> {
@@ -158,6 +160,10 @@ pub enum Event {
         action: Action,
         text: String,
     },
+    /// The global key of the app's [`prefs::FieldKind::Hotkey`] field with this key was pressed.
+    Hotkey(&'static str),
+    /// The island's instant replay changed, or its buffer grew (each second while the page is open).
+    Replay(crate::replay::Status),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -193,6 +199,8 @@ pub enum Effect {
     /// A few seconds of a ring, as the user picks it. Never over a notice that rings.
     Preview(Ring),
     OpenSettings,
+    /// The island's instant replay: its engine is the island's, the app says what it wants.
+    Replay(crate::replay::Order),
 }
 
 /// How long it stays is the island's call, unless it rings; a newer notice of the app takes its
@@ -269,6 +277,8 @@ pub enum Ring {
 pub struct Live {
     /// A grey glyph on the collapsed island, next to Do Not Disturb's moon.
     pub badge: Option<Icon>,
+    /// The badge is paler: the activity waits.
+    pub dim: bool,
     /// Pages of the activity ribbon. Where each goes is the ribbon's call: a page that comes is
     /// put at the end.
     pub ribbons: Vec<Ribbon>,

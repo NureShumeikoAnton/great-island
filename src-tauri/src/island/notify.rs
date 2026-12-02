@@ -1,10 +1,10 @@
 //! System notifications on the island (`crate::notify`): the battery and the load.
 //!
-//! 1. At start: is there a battery, Windows' Energy saver threshold, the power events on the
-//!    island's window, the usual drain from `battery.json`, the minute timer.
-//! 2. A power event (the charger, every percent, Energy saver) reads the battery at once: low
-//!    and critical charge, plugged and unplugged come from it. The first low step waits up to
-//!    3 s for Energy saver (`SAVER_WAIT`).
+//! 1. At start: is there a battery, Windows' Energy saver threshold, the usual drain from
+//!    `battery.json`, the minute timer.
+//! 2. A power event (the charger, every percent, Energy saver; read in `power.rs`) is looked at
+//!    at once: low and critical charge, plugged and unplugged come from it. The first low step
+//!    waits up to 3 s for Energy saver (`SAVER_WAIT`).
 //! 3. Once a minute: every process's processor time and, on a battery, its reading: the usual
 //!    drain learns, fast drain, charged and slow charging are checked. On the charger or
 //!    without a battery: high load.
@@ -46,7 +46,6 @@ pub(super) struct Face {
 pub(super) struct Notify {
     /// `None` on a computer without a battery.
     battery: Option<Battery>,
-    events: Option<power::Events>,
     baseline: Baseline,
     unsaved: u32,
     drain: Drain,
@@ -57,7 +56,6 @@ pub(super) struct Notify {
     /// The next sample of `--demo-system`.
     demo: usize,
     /// Said in the journal once; a success clears it.
-    read_failing: bool,
     sample_failing: bool,
     save_failing: bool,
 }
@@ -83,47 +81,24 @@ impl App {
             Ok(false) => {}
             Err(failed) => journal::warn(tr!("journal.battery_unreadable", error = failed.detail)),
         }
-        if self.notify.battery.is_some() {
-            match power::subscribe(self.island) {
-                Ok(events) => self.notify.events = Some(events),
-                Err(failed) => {
-                    journal::warn(tr!("journal.power_events_failed", error = failed.detail))
-                }
-            }
-        }
         self.notify.baseline = persist::load_baseline(&persist::battery_path()).unwrap_or_default();
         self.sample_processes();
         self.set_timer(timers::NOTIFY, SAMPLE_MS);
-        self.on_power();
+        self.on_battery();
     }
 
     pub(super) fn stop_notify(&mut self) {
-        self.notify.events = None;
         self.save_baseline();
     }
 
-    /// WM_POWERBROADCAST: the charger, the percentage or Energy saver changed, or the computer woke up.
-    pub(super) fn on_power(&mut self) {
+    /// A power event, already read: the charger, the percentage or Energy saver changed, or the
+    /// computer woke up.
+    pub(super) fn on_battery(&mut self) {
         if self.notify.battery.is_none() {
             return;
         }
-        if let Some(reading) = self.read_battery() {
+        if let Some(reading) = self.power_reading() {
             self.observe_battery(reading);
-        }
-    }
-
-    fn read_battery(&mut self) -> Option<battery::Reading> {
-        match power::read() {
-            Ok(reading) => {
-                self.notify.read_failing = false;
-                Some(reading)
-            }
-            Err(failed) => {
-                if !std::mem::replace(&mut self.notify.read_failing, true) {
-                    journal::warn(tr!("journal.battery_unreadable", error = failed.detail));
-                }
-                None
-            }
         }
     }
 
@@ -168,7 +143,7 @@ impl App {
         let now = self.now_ms();
         let mut on_ac = true;
         if self.notify.battery.is_some()
-            && let Some(reading) = self.read_battery()
+            && let Some(reading) = self.read_power()
         {
             if let Some(battery) = &mut self.notify.battery {
                 battery.set_low(threshold());

@@ -18,7 +18,7 @@
 //!    was; its keys (a timer's Pause) come to the app with the page closed. Its badge is a grey
 //!    sign on the collapsed island, next to the moon.
 
-use super::App;
+use super::{App, view::APP_BADGES};
 use crate::{
     apps::{Chime, Event, Icon, Manifest, Notice, Reach, Ribbon, ui::Action, ui::Symbol, ui::Tint},
     control::ControlId,
@@ -198,8 +198,16 @@ impl App {
             .map(|r| (i, r))
     }
 
-    pub(super) fn app_badge(&self) -> Option<Icon> {
-        self.apps.list.iter().find_map(|s| s.live.as_ref()?.badge)
+    pub(super) fn app_badges(&self) -> [Option<(Icon, bool)>; APP_BADGES] {
+        let mut badges = [None; APP_BADGES];
+        let shown = self.apps.list.iter().filter_map(|s| {
+            let live = s.live.as_ref()?;
+            Some((live.badge?, live.dim))
+        });
+        for (slot, badge) in badges.iter_mut().zip(shown) {
+            *slot = Some(badge);
+        }
+        badges
     }
 
     /// Tells the ribbon what each app's page is now; where it goes is the ribbon's call.

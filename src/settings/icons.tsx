@@ -70,6 +70,12 @@ const PATHS = {
       <path d="M16 17H8" />
     </>
   ),
+  code: (
+    <>
+      <path d="m16 18 6-6-6-6" />
+      <path d="m8 6-6 6 6 6" />
+    </>
+  ),
   chevron: <path d="m9 18 6-6-6-6" />,
   back: <path d="m15 18-6-6 6-6" />,
   external: (
@@ -141,6 +147,14 @@ const PATHS = {
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 7.2V12l3.4 2.2" />
+    </>
+  ),
+  // The island's tile draws the same arrow back round a dot (`island/glyph.rs`).
+  replay: (
+    <>
+      <path d="M4.8 12.6A7.2 7.2 0 1 0 12 5.4" />
+      <path d="M14.6 2.9 12 5.4l2.6 2.5" />
+      <circle cx="12" cy="12.6" r="2.1" fill="currentColor" stroke="none" />
     </>
   ),
   // The island's tile draws the same calculator (`island/glyph.rs`).

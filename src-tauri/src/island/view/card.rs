@@ -51,6 +51,8 @@ pub struct CardModel<'a> {
 pub struct Video {
     pub duration_ms: u64,
     pub bytes: u64,
+    /// Saved by the instant replay, not recorded.
+    pub replay: bool,
 }
 
 fn meta(video: Video) -> String {
@@ -79,9 +81,12 @@ pub(super) struct Parts {
 const CAUGHT: Motion = Motion::linear(120);
 const TEXT_IN: Motion = Motion::curve(260, 0.0, 0.0, 0.2, 1.0);
 
-fn texts(status: Status, video: bool) -> (Cow<'static, str>, Cow<'static, str>) {
+fn texts(status: Status, video: Option<Video>) -> (Cow<'static, str>, Cow<'static, str>) {
+    let replay = video.is_some_and(|v| v.replay);
+    let video = video.is_some();
     match (status, video) {
         (Status::Fresh, false) => (tr!("shot.title"), tr!("shot.hint")),
+        (Status::Fresh, true) if replay => (tr!("shot.title_replay"), tr!("shot.hint")),
         (Status::Fresh, true) => (tr!("shot.title_video"), tr!("shot.hint")),
         (Status::Copied, false) => (tr!("shot.copied"), tr!("shot.copied_file_follows")),
         // The video is already in its folder.
@@ -134,7 +139,7 @@ impl Scene {
         let text_w = [Status::Fresh, Status::Copied, Status::ClipboardOnly]
             .into_iter()
             .map(|status| {
-                let (title, subtitle) = texts(status, shot.video.is_some());
+                let (title, subtitle) = texts(status, shot.video);
                 (self.comp.measure(&title, title_style()) + meta_w)
                     .max(self.comp.measure(&subtitle, subtitle_style()))
             })
@@ -314,7 +319,7 @@ impl Scene {
             return Ok(());
         };
         let s = self.scale;
-        let (title, subtitle) = texts(shot.status, shot.video.is_some());
+        let (title, subtitle) = texts(shot.status, shot.video);
         self.comp.set_text(&mut parts.title, &title, s)?;
         self.comp.set_text(&mut parts.subtitle, &subtitle, s)?;
         let x = 0.0;

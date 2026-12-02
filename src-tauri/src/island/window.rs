@@ -70,6 +70,8 @@ pub const WM_EXPLORER: u32 = WM_APP + 18;
 pub const WM_SCAN: u32 = WM_APP + 19;
 /// A connector's request on its thread has an answer.
 pub const WM_APPS: u32 = WM_APP + 20;
+/// The instant replay's thread has news (`island/replay.rs`).
+pub const WM_REPLAY: u32 = WM_APP + 21;
 
 pub type WndProc = unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT;
 

@@ -67,10 +67,17 @@ pub enum What {
     UpdateInstall,
     /// A connector's service didn't answer (`island/apps.rs`).
     Connector,
+    /// An app's own global key (`island/hotkeys.rs`).
+    AppKey,
+    ReplayStart,
+    ReplayStopped,
+    ReplaySave,
+    /// A save pressed with nothing new to save, or during a recording.
+    ReplayNothing,
 }
 
 impl What {
-    pub const ALL: [What; 49] = [
+    pub const ALL: [What; 54] = [
         What::RecordStart,
         What::RecordBroken,
         What::RecordLost,
@@ -120,6 +127,11 @@ impl What {
         What::UpdateCheck,
         What::UpdateInstall,
         What::Connector,
+        What::AppKey,
+        What::ReplayStart,
+        What::ReplayStopped,
+        What::ReplaySave,
+        What::ReplayNothing,
     ];
 
     pub fn level(self) -> Level {
@@ -137,7 +149,9 @@ impl What {
             | Self::VideoStopped
             | Self::VideoSave
             | Self::UpdateCheck
-            | Self::UpdateInstall => Level::Critical,
+            | Self::UpdateInstall
+            | Self::ReplayStart
+            | Self::ReplaySave => Level::Critical,
             _ => Level::Warning,
         }
     }
@@ -197,6 +211,11 @@ impl What {
             Self::UpdateCheck => "UPD-CHECK",
             Self::UpdateInstall => "UPD-INSTALL",
             Self::Connector => "APP-FETCH",
+            Self::AppKey => "APP-KEY",
+            Self::ReplayStart => "REPLAY-START",
+            Self::ReplayStopped => "REPLAY-STOPPED",
+            Self::ReplaySave => "REPLAY-SAVE",
+            Self::ReplayNothing => "REPLAY-NOTHING",
         }
     }
 
@@ -256,6 +275,11 @@ impl What {
             Self::UpdateCheck => tr_for!(lang, "fault.title.update_check"),
             Self::UpdateInstall => tr_for!(lang, "fault.title.update_install"),
             Self::Connector => tr_for!(lang, "fault.title.connector"),
+            Self::AppKey => tr_for!(lang, "fault.title.app_key"),
+            Self::ReplayStart => tr_for!(lang, "fault.title.replay_start"),
+            Self::ReplayStopped => tr_for!(lang, "fault.title.replay_stopped"),
+            Self::ReplaySave => tr_for!(lang, "fault.title.replay_save"),
+            Self::ReplayNothing => tr_for!(lang, "fault.title.replay_nothing"),
         }
         .into_owned()
     }
@@ -469,7 +493,7 @@ impl Fault {
             (Copy, Busy) => tr!("fault.reason.copy_busy"),
             (ScanOpen, Graphics | Unknown) => tr!("fault.reason.shot_take"),
             (ScanRead, Missing) => tr!("fault.reason.scan_language"),
-            (RecordKey | ShotKey | AreaKey | ScanKey, Taken) => {
+            (RecordKey | ShotKey | AreaKey | ScanKey | AppKey, Taken) => {
                 return match &self.subject {
                     Some(key) => tr!("fault.reason.key_taken", key = key).into_owned(),
                     None => Taken.reason(),
@@ -488,6 +512,10 @@ impl Fault {
             (UpdateCheck, Unknown) => tr!("fault.reason.update_check"),
             (UpdateInstall, Unknown) => tr!("fault.reason.update_install"),
             (Connector, _) => tr!("fault.reason.connector"),
+            (ReplayStart, Unsupported) => tr!("fault.reason.replay_start_unsupported"),
+            (ReplayStopped, DiskFull) => tr!("fault.reason.replay_stopped_disk_full"),
+            (ReplayNothing, Busy) => tr!("fault.reason.replay_nothing_recording"),
+            (ReplayNothing, _) => tr!("fault.reason.replay_nothing"),
             (_, cause) => return cause.reason(),
         };
         fixed.into_owned()

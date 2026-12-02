@@ -23,6 +23,7 @@
   "page.language": "Мова",
   "page.about": "Про програму",
   "page.journal": "Журнал",
+  "page.developer": "Для розробників",
   "page.sound": "Звук",
   "page.monitor": "Екран",
   "when.today": "сьогодні о {{time}}",
@@ -185,5 +186,14 @@
   "apps.search": "Пошук",
   "apps.nothing_found": "Нічого не знайдено",
   "apps.add_item": "Додати…",
-  "apps.remove_item": "Прибрати"
+  "apps.remove_item": "Прибрати",
+  "developer.replay": "Миттєвий повтор",
+  "developer.replay_run": "Запустити перевірку",
+  "developer.replay_sub": "Дві хвилини запису основного екрана у фоні",
+  "developer.replay_footer": "Перевірка запускає миттєвий повтор окремо від острова та зберігає звіт: комп’ютер, відеокарта, навантаження й збережені кліпи. Відео після перевірки видаляються, у звіт не потрапляє нічого з екрана. Звіт надсилається розробнику вручну.",
+  "developer.running": "Триває перевірка",
+  "developer.ready": "Звіт готовий",
+  "developer.show": "Показати звіт",
+  "developer.show_failed": "Не вдалося відкрити папку зі звітом",
+  "developer.start_failed": "Не вдалося запустити перевірку"
 }

@@ -2,6 +2,8 @@
 //!
 //! - the screenshot, area screenshot, record and text scanner keys come from the settings; a key another
 //!   program holds is reported once ([`Slot`]);
+//! - an app's own key (a field of its settings, the replay's save) is taken while the app is on;
+//!   its press goes to the app;
 //! - Ctrl+C and Ctrl+X belong to the island while a capture card exists;
 //! - Esc is the island's while there is something to cancel: the area selection, the
 //!   recording panel waiting after it, the countdown before a recording;
@@ -28,6 +30,8 @@ const RECORD: i32 = 4;
 const ESCAPE: i32 = 5;
 const AREA: i32 = 6;
 const SCAN: i32 = 7;
+/// An app's key is this plus its place among the apps' keys.
+const APP_KEYS: i32 = 100;
 
 /// By letter, not by place: Ctrl+C is the key that types C in the current layout.
 const CARD_KEYS: [(i32, u8); 2] = [(COPY, b'C'), (CUT, b'X')];
@@ -39,6 +43,8 @@ pub(super) struct Hotkeys {
     area: Slot,
     record: Slot,
     scan: Slot,
+    /// (app, field) for each app key, by its place; the slot keeps it taken.
+    apps: Vec<(&'static str, &'static str, Slot)>,
     card_keys_taken: bool,
     escape_taken: bool,
     explorer_keys: bool,
@@ -71,6 +77,12 @@ impl App {
             ESCAPE if self.selecting() => self.cancel_selection(),
             ESCAPE if self.record_panel_waits() => self.close_menu(),
             ESCAPE => self.cancel_countdown(),
+            id if id >= APP_KEYS => {
+                let found = self.hotkeys.apps.get((id - APP_KEYS) as usize);
+                if let Some(&(app, field, _)) = found {
+                    self.on_app_hotkey(app, field);
+                }
+            }
             _ => {}
         }
     }
@@ -119,6 +131,43 @@ impl App {
         });
         if let Some(key) = sync_slot(&mut self.hotkeys.scan, self.island, SCAN, wanted) {
             self.report(Fault::of(What::ScanKey, Cause::Taken).about(key.label()));
+        }
+    }
+
+    /// The apps' keys follow the apps that are on and their settings. A key one of the island's
+    /// own keys already has is not taken for an app.
+    pub(super) fn sync_app_keys(&mut self) {
+        let own = [
+            self.settings.screenshot_key.clone(),
+            self.settings.area_key.clone(),
+            self.settings.record_key.clone(),
+            self.settings.scan_key.clone(),
+        ];
+        let wanted: Vec<_> = self
+            .app_hotkeys()
+            .into_iter()
+            .filter(|(_, _, key)| !own.contains(&Some(key.clone())))
+            .collect();
+        let same = wanted.len() == self.hotkeys.apps.len()
+            && wanted
+                .iter()
+                .zip(&self.hotkeys.apps)
+                .all(|((app, field, _), (a, f, _))| (app, field) == (a, f));
+        if !same {
+            for (i, (_, _, mut slot)) in std::mem::take(&mut self.hotkeys.apps).into_iter().enumerate() {
+                let id = APP_KEYS + i as i32;
+                sync_slot(&mut slot, self.island, id, None);
+            }
+            self.hotkeys.apps = wanted
+                .iter()
+                .map(|(app, field, _)| (*app, *field, Slot::default()))
+                .collect();
+        }
+        for (i, (_, _, key)) in wanted.into_iter().enumerate() {
+            let id = APP_KEYS + i as i32;
+            if let Some(key) = sync_slot(&mut self.hotkeys.apps[i].2, self.island, id, Some(key)) {
+                self.report(Fault::of(What::AppKey, Cause::Taken).about(key.label()));
+            }
         }
     }
 

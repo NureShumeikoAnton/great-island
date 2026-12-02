@@ -819,7 +819,11 @@ impl Applet for Clock {
             }
             Event::Timer(MINUTE) | Event::Values => self.refresh_cities(cx),
             Event::Timer(TOAST) => self.toast = None,
-            Event::Timer(_) | Event::Edited { .. } | Event::Fetched { .. } => {}
+            Event::Timer(_)
+            | Event::Edited { .. }
+            | Event::Fetched { .. }
+            | Event::Hotkey(_)
+            | Event::Replay(_) => {}
         }
         self.plan(cx, &mut fx);
         self.arm_minute(cx, &mut fx);
@@ -832,6 +836,7 @@ impl Applet for Clock {
     fn live(&self, cx: &Context) -> Option<Live> {
         Some(Live {
             badge: None,
+            dim: false,
             ribbons: self.ribbons(cx),
         })
     }

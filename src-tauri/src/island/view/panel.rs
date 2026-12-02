@@ -16,11 +16,14 @@ use super::{
     Button, Content, FADE_IN, FADE_OUT, Hit, IconButton, MUTED, Model, Rect, Scene, TEXT, snap,
     style,
 };
+use crate::capture::{
+    sound::Sound,
+    video::{Codec, Quality, Rate},
+};
 use crate::lang::tr;
 use crate::record::{
-    choice::{Choice, Codec, Quality, Rate},
+    choice::Choice,
     panel::{Microphone, Page, Press},
-    sound::Sound,
 };
 use windows::{
     UI::{

@@ -23,6 +23,7 @@
   "page.language": "Язык",
   "page.about": "О программе",
   "page.journal": "Журнал",
+  "page.developer": "Для разработчиков",
   "page.sound": "Звук",
   "page.monitor": "Экран",
   "when.today": "сегодня в {{time}}",
@@ -185,5 +186,14 @@
   "apps.search": "Поиск",
   "apps.nothing_found": "Ничего не найдено",
   "apps.add_item": "Добавить…",
-  "apps.remove_item": "Убрать"
+  "apps.remove_item": "Убрать",
+  "developer.replay": "Мгновенный повтор",
+  "developer.replay_run": "Запустить проверку",
+  "developer.replay_sub": "Две минуты записи основного экрана в фоне",
+  "developer.replay_footer": "Проверка запускает мгновенный повтор отдельно от острова и сохраняет отчёт: компьютер, видеокарта, нагрузка и сохранённые клипы. Видео после проверки удаляются, в отчёт не попадает ничего с экрана. Отчёт отправляется разработчику вручную.",
+  "developer.running": "Идёт проверка",
+  "developer.ready": "Отчёт готов",
+  "developer.show": "Показать отчёт",
+  "developer.show_failed": "Не удалось открыть папку с отчётом",
+  "developer.start_failed": "Не удалось запустить проверку"
 }

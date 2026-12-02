@@ -14,6 +14,7 @@ import {
   RecordPage,
   ShotsPage,
 } from "./pages/Features";
+import { DeveloperPage } from "./pages/Developer";
 import { JournalPage } from "./pages/Journal";
 import { MainPage } from "./pages/Main";
 import { COLORS, ReminderPage, RemindersPage, SoundPage } from "./pages/Reminders";
@@ -193,6 +194,8 @@ export function SettingsPage() {
         return { title: t("page.about"), body: <AboutPage /> };
       case "journal":
         return { title: t("page.journal"), body: <JournalPage /> };
+      case "developer":
+        return { title: t("page.developer"), body: <DeveloperPage /> };
     }
   };
 

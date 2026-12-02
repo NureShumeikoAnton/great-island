@@ -180,7 +180,7 @@ fn streams(
         kind.SetUINT32(&MF_MT_MPEG2_PROFILE, eAVEncH264VProfile_High.0 as u32)?;
         let video = writer.AddStream(&kind)?;
         let input = nv12(output.width, output.height, output.fps)?;
-        let params = attributes(3).map_err(|_| Error::empty())?;
+        let params = attributes(3)?;
         params.SetUINT32(&CODECAPI_AVEncMPVGOPSize, output.fps * 2)?;
         // Without the mode said aloud hardware encoders keep their own (often far above it).
         params.SetUINT32(

@@ -2,7 +2,8 @@
 //! and which of those are on.
 
 use super::{
-    Applet, Lifetime, alarm::Alarm, calculator::Calculator, clock::Clock, prefs, prefs::AppPrefs,
+    Applet, Lifetime, alarm::Alarm, calculator::Calculator, clock::Clock, prefs,
+    prefs::AppPrefs, replay::Replay,
 };
 use crate::region::Region;
 
@@ -11,6 +12,7 @@ pub fn all() -> Vec<Box<dyn Applet>> {
         Box::new(Calculator::default()),
         Box::new(Alarm::default()),
         Box::new(Clock::default()),
+        Box::new(Replay::default()),
     ]
 }
 

@@ -1,16 +1,19 @@
 //! An app's page on the island (`Mode::App`): its `apps::ui` tree drawn in the island's look
 //! where the layout put it (`layout.rs`), the ‹ and the title over it, a toast over its bottom.
-//! The row of apps is `launcher.rs`, the page's list `list.rs`.
+//! The row of apps is `launcher.rs`, the page's list `list.rs`, the recording panel's parts (a
+//! large switch with a ring, a round key, a slider of steps) `controls.rs`.
 //!
 //! A page whose tree keeps its shape is updated in place: its texts, running times, switches,
 //! chosen values, the typed field and the list's scroll change without a cross-fade. A number
 //! too wide for its line takes a smaller font, never an ellipsis first.
 
+mod controls;
 mod launcher;
 mod layout;
 mod list;
 
 pub use launcher::AppTile;
+use launcher::RowPart;
 pub(super) use layout::shape;
 
 use super::super::comp::{Motion, Text, TextStyle, color, scale, v2, v3};
@@ -29,6 +32,7 @@ use layout::{
     BAR, Laid, PAD, SPIN, SPIN_ARROW, SPIN_GAP, SPIN_VALUE, SWITCH_H, SWITCH_W, TABS, aligned,
     dial_size, lay_page, page_size,
 };
+use controls::{RoundPart, StepsPart, TogglePart};
 use list::{ListPart, SwipePart};
 use windows::{
     UI::Composition::{CompositionColorBrush, ContainerVisual, Visual},
@@ -63,6 +67,8 @@ const TOAST_GAP: f32 = 10.0;
 
 pub struct AppsModel<'a> {
     pub tiles: &'a [AppTile],
+    /// How far the row of tiles is scrolled.
+    pub row_scroll: f32,
     pub page: Option<PageModel<'a>>,
 }
 
@@ -142,6 +148,11 @@ pub(super) struct Parts {
     fields: Vec<FieldPart>,
     list: Option<ListPart>,
     swipes: Vec<SwipePart>,
+    toggles: Vec<TogglePart>,
+    rounds: Vec<RoundPart>,
+    steps: Vec<StepsPart>,
+    /// The row of apps' tiles, when the row is shown.
+    row: Option<RowPart>,
     /// The toast's own layer over the page, and what it shows now.
     toast: Option<(ContainerVisual, Option<String>)>,
     /// What shrinks under a press, and how much.
@@ -158,6 +169,10 @@ impl Parts {
             fields: Vec::new(),
             list: None,
             swipes: Vec::new(),
+            toggles: Vec::new(),
+            rounds: Vec::new(),
+            steps: Vec::new(),
+            row: None,
             toast: None,
             presses: Vec::new(),
         }
@@ -385,7 +400,30 @@ impl Scene {
             ..r
         };
         match laid.node {
-            Node::Column(_) | Node::Row(_) | Node::Grid { .. } => {
+            Node::Row(_) => {
+                // A text at the row's end may grow to the left up to its neighbour's letters: it
+                // changes in place, and its first width was only its first value's.
+                let mut free_from = local.x;
+                for part in &laid.parts {
+                    let first = parts.texts.len();
+                    self.draw_laid(part, parent, origin, page, content, parts)?;
+                    let own = matches!(part.node, Node::Text { .. }).then_some(first);
+                    if let (Node::Text { align: Align::End, .. }, Some(t)) =
+                        (part.node, own.and_then(|i| parts.texts.get_mut(i)))
+                    {
+                        let right = t.rect.x + t.rect.w;
+                        t.rect.x = free_from;
+                        t.rect.w = right - free_from;
+                    }
+                    free_from = match (part.node, own.and_then(|i| parts.texts.get(i))) {
+                        (Node::Text { align: Align::Start, .. }, Some(t)) => {
+                            t.rect.x + t.text.width + layout::GAP
+                        }
+                        _ => part.rect.x - origin.0 + part.rect.w + layout::GAP,
+                    };
+                }
+            }
+            Node::Column(_) | Node::Grid { .. } => {
                 for part in &laid.parts {
                     self.draw_laid(part, parent, origin, page, content, parts)?;
                 }
@@ -583,6 +621,30 @@ impl Scene {
                 content,
                 parts,
             )?,
+            Node::Toggle {
+                title,
+                text,
+                symbol,
+                on,
+                busy,
+                fill,
+                action,
+            } => self.draw_toggle(
+                ((title, text), *symbol, *on, *busy, *fill, *action),
+                parent,
+                local,
+                r,
+                content,
+                parts,
+            )?,
+            Node::Round {
+                symbol,
+                action,
+                state,
+            } => self.draw_round((*symbol, *action, *state), parent, local, r, content, parts)?,
+            Node::Steps { steps, chosen } => {
+                self.draw_steps((steps, *chosen), parent, local, r, parts)?
+            }
         }
         Ok(())
     }
@@ -971,6 +1033,15 @@ impl Scene {
             )?;
             part.shown = text.to_string();
         }
+        for (part, state) in parts.toggles.iter_mut().zip(&found.toggles) {
+            self.update_toggle(part, *state)?;
+        }
+        for (part, state) in parts.rounds.iter().zip(&found.rounds) {
+            self.update_round(part, *state)?;
+        }
+        for (part, chosen) in parts.steps.iter_mut().zip(&found.steps) {
+            self.update_steps(part, *chosen)?;
+        }
         if let Some(list) = &mut parts.list {
             self.scroll_list(list, page.scroll, &mut content.hits)?;
         }
@@ -1001,14 +1072,34 @@ impl Scene {
         Some((content.app.as_ref()?, left))
     }
 
-    /// The arrows of the value under the point, for the wheel.
+    /// The arrows of the value under the point, or a slider's next and previous steps, for
+    /// the wheel.
     pub fn spin_under(&self, x: f32, y: f32) -> Option<(Action, Action)> {
         let (parts, left) = self.page_parts()?;
-        parts
+        let spin = parts
             .spins
             .iter()
             .find(|s| s.rect.contains(x - left, y))
-            .map(|s| (s.up, s.down))
+            .map(|s| (s.up, s.down));
+        spin.or_else(|| {
+            parts
+                .steps
+                .iter()
+                .find(|s| s.rect.contains(x - left, y))
+                .map(StepsPart::turns)
+        })
+    }
+
+    /// A slider of steps is under the point.
+    pub fn steps_under(&self, x: f32, y: f32) -> bool {
+        self.page_parts()
+            .is_some_and(|(parts, left)| parts.steps.iter().any(|s| s.rect.contains(x - left, y)))
+    }
+
+    /// The step of the page's slider nearest to `x`, for a press and a drag along it.
+    pub fn step_at(&self, x: f32) -> Option<Action> {
+        let (parts, left) = self.page_parts()?;
+        parts.steps.first().map(|s| s.step_at(x - left))
     }
 
     /// The character boundary of a field under the point's `x`.
@@ -1033,6 +1124,9 @@ struct Found<'a> {
     switches: Vec<bool>,
     spins: Vec<bool>,
     fields: Vec<(&'a str, &'a str)>,
+    toggles: Vec<((&'a str, &'a str), bool, bool, f32)>,
+    rounds: Vec<State>,
+    steps: Vec<usize>,
 }
 
 fn find<'a>(node: &'a Node, found: &mut Found<'a>) {
@@ -1053,6 +1147,16 @@ fn find<'a>(node: &'a Node, found: &mut Found<'a>) {
         Node::Field {
             text, placeholder, ..
         } => found.fields.push((text, placeholder)),
+        Node::Toggle {
+            title,
+            text,
+            on,
+            busy,
+            fill,
+            ..
+        } => found.toggles.push(((title, text), *on, *busy, *fill)),
+        Node::Round { state, .. } => found.rounds.push(*state),
+        Node::Steps { chosen, .. } => found.steps.push(*chosen),
         _ => {}
     }
 }

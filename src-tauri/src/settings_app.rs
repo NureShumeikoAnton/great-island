@@ -8,7 +8,7 @@ use crate::{
     hotkey::{Hotkey, Problem},
     journal,
     lang::{self, Lang, tr, tr_for},
-    persist, platform, record,
+    persist, platform,
     settings::{Language, Settings, StartPage},
     shot, sound,
     update::{self, COMMAND_MESSAGE, Command, adapters::process},
@@ -371,7 +371,7 @@ fn default_screenshot_dir() -> String {
 
 #[tauri::command]
 fn default_recordings_dir() -> String {
-    record::adapters::default_dir().display().to_string()
+    crate::capture::adapters::videos::default_dir().display().to_string()
 }
 
 /// `recordings` picks the recordings folder, otherwise screenshots. `None` = cancelled.
@@ -402,7 +402,7 @@ fn pick(owner: Option<isize>, current: &str, recordings: bool) -> Option<String>
         let (title, default) = if recordings {
             (
                 tr!("settings.pick_recordings"),
-                record::adapters::default_dir(),
+                crate::capture::adapters::videos::default_dir(),
             )
         } else {
             (
@@ -431,6 +431,33 @@ fn pick(owner: Option<isize>, current: &str, recordings: bool) -> Option<String>
         CoTaskMemFree(Some(name.0 as *const _));
         path
     }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ReplayTestView {
+    running: bool,
+    /// A finished report from this or an earlier run is there to show.
+    ready: bool,
+}
+
+#[tauri::command]
+fn replay_test_status() -> ReplayTestView {
+    use crate::replay::adapters::probe;
+    ReplayTestView {
+        running: probe::running(),
+        ready: probe::report_ready(),
+    }
+}
+
+#[tauri::command]
+fn start_replay_test() -> bool {
+    crate::replay::adapters::probe::launch()
+}
+
+#[tauri::command]
+fn show_replay_test() -> bool {
+    crate::capture::adapters::show_in_folder(&crate::replay::adapters::probe::report_path()).is_ok()
 }
 
 /// The frontend is embedded once; the update window runs on the same one.
@@ -531,7 +558,10 @@ pub fn run(island_lang: Option<Lang>, page: Option<StartPage>) {
             open_project_page,
             open_journal,
             read_journal,
-            clear_journal
+            clear_journal,
+            replay_test_status,
+            start_replay_test,
+            show_replay_test
         ])
         .run(context())
         // The panic hook tells the user: without WebView2 there is no window to say it in.

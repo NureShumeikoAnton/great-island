@@ -18,16 +18,15 @@
 use super::{
     App,
     flight::{GLIDE_LANDING_MS, GLIDE_START_MS, SLOT_RADIUS},
-    record::Clip,
+    capture::Clip,
     timers,
     viewer::{CORNER_RADIUS, Opening, Spot, Trouble, VideoRequest, VideoViewer},
 };
 use crate::{
-    capture::adapters::{self as system, SystemClipboard},
+    capture::adapters::{self as system, SystemClipboard, videos as files},
     fault::{Cause, Fault, What},
     lang::tr,
     platform,
-    record::adapters as files,
     stage::NoticeKind,
 };
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -51,7 +50,7 @@ pub(super) struct Watch {
 impl App {
     pub(super) fn open_clip(&mut self) {
         let from = self.card_place();
-        let Some(clip) = self.recording.clip.take() else {
+        let Some(clip) = self.clip.take() else {
             return;
         };
         self.kill_timer(timers::CLIP_CLOSE);
@@ -288,7 +287,7 @@ impl App {
     }
 
     fn put_back(&mut self, clip: Clip) {
-        self.recording.clip = Some(clip);
+        self.clip = Some(clip);
         let changed = self.stage.post(NoticeKind::Clip, self.now_ms());
         self.sync_card_keys();
         self.after_stage(changed);

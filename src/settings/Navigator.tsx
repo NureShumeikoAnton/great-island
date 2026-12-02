@@ -32,7 +32,8 @@ export type PageId =
   | "energy"
   | "language"
   | "about"
-  | "journal";
+  | "journal"
+  | "developer";
 
 /** The pages the island may open the window on (`StartPage` in `settings.rs`), over the main one. */
 const START_PAGES: PageId[] = ["apps"];

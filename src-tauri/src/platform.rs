@@ -35,7 +35,7 @@ use windows::{
                 RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
             },
             SystemInformation::{GetLocalTime, GetTickCount},
-            Threading::CreateMutexW,
+            Threading::{CreateMutexW, OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE},
             Time::{FileTimeToSystemTime, SystemTimeToFileTime, SystemTimeToTzSpecificLocalTime},
         },
         UI::{
@@ -688,6 +688,43 @@ fn read_dword(root: HKEY, key: PCWSTR, name: PCWSTR) -> Option<u32> {
         )
     };
     (read == ERROR_SUCCESS).then_some(value)
+}
+
+/// The processor as Windows names it; empty when it doesn't say.
+pub fn processor_name() -> String {
+    let mut text = [0u16; 128];
+    let mut size = size_of_val(&text) as u32;
+    let read = unsafe {
+        RegGetValueW(
+            HKEY_LOCAL_MACHINE,
+            w!(r"HARDWARE\DESCRIPTION\System\CentralProcessor\0"),
+            w!("ProcessorNameString"),
+            RRF_RT_REG_SZ,
+            None,
+            Some(text.as_mut_ptr().cast()),
+            Some(&mut size),
+        )
+    };
+    if read != ERROR_SUCCESS {
+        return String::new();
+    }
+    String::from_utf16_lossy(&text)
+        .trim_end_matches('\0')
+        .trim()
+        .to_string()
+}
+
+/// Another process holds `name` (taken with [`claim_single_instance`]).
+pub fn instance_running(name: &str) -> bool {
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, &HSTRING::from(name)) } {
+        Ok(handle) => {
+            unsafe {
+                let _ = CloseHandle(handle);
+            }
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// Windows build number: 22000 and above = Windows 11.

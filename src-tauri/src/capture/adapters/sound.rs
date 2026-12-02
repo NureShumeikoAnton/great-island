@@ -1,15 +1,18 @@
-//! The sound inputs of a recording on Windows (WASAPI): what the computer plays, every
+//! The sound inputs of a recording or the instant replay on Windows (WASAPI): what the computer plays, every
 //! program but the island, and the chosen microphone (or the Windows default one).
 //!
 //! One thread reads both and hands packets over as they come, each stamped with the
 //! moment its first frame was heard: the performance counter, the clock the recording
 //! uses too. Windows converts every input to 48 kHz stereo 16 bit for us.
 //!
-//! Opening a device and reading its packets is shared with `microphones.rs`.
+//! Opening a device and reading its packets is shared with the recording's `microphones.rs`.
 
 use crate::{
+    capture::{
+        sound::{CHANNELS, Input, RATE, Sound},
+        video::Recipe,
+    },
     fault::Failed,
-    record::sound::{CHANNELS, Input, RATE, Sound},
 };
 use std::{
     sync::{
@@ -53,7 +56,7 @@ use windows_core::implement;
 
 /// Room for 200 ms in Windows' buffer: the thread reads at least every `WAIT`.
 const BUFFER: i64 = 2_000_000;
-pub(super) const WAIT_MS: u32 = 100;
+pub(crate) const WAIT_MS: u32 = 100;
 const RETRY: Duration = Duration::from_secs(1);
 const ACTIVATION: Duration = Duration::from_secs(2);
 
@@ -67,6 +70,7 @@ pub enum Heard {
     Note(Note),
 }
 
+#[derive(Debug)]
 pub enum Note {
     /// Said once until the input is back.
     Lost(Input, Failed),
@@ -103,6 +107,17 @@ pub struct Listening {
 }
 
 impl Listening {
+    /// What a video by `recipe` hears; `None` — it is silent.
+    pub fn to(
+        recipe: &Recipe,
+        deliver: impl Fn(Heard) + Send + 'static,
+    ) -> std::result::Result<Option<Self>, Failed> {
+        match recipe.sound {
+            Sound::Off => Ok(None),
+            sound => Self::start(sound, recipe.microphone.clone(), deliver).map(Some),
+        }
+    }
+
     pub fn start(
         sound: Sound,
         microphone: Option<String>,
@@ -166,10 +181,10 @@ fn listen(sound: Sound, microphone: Option<String>, stop: &AtomicBool, deliver: 
     unsafe { CoUninitialize() };
 }
 
-pub(super) struct Opened {
+pub(crate) struct Opened {
     client: IAudioClient,
-    pub(super) capture: IAudioCaptureClient,
-    pub(super) event: HANDLE,
+    pub(crate) capture: IAudioCaptureClient,
+    pub(crate) event: HANDLE,
     /// The endpoint it reads; `None` — every program's sound, not tied to a device.
     device: Option<String>,
 }
@@ -293,7 +308,7 @@ impl Stream {
     }
 }
 
-pub(super) fn drain(
+pub(crate) fn drain(
     input: Input,
     capture: &IAudioCaptureClient,
     deliver: &dyn Fn(Heard),
@@ -339,7 +354,7 @@ fn initialize(client: &IAudioClient, flags: u32) -> Result<()> {
     unsafe { client.Initialize(AUDCLNT_SHAREMODE_SHARED, flags, BUFFER, 0, &format, None) }
 }
 
-pub(super) fn start(client: IAudioClient, device: Option<String>, flags: u32) -> Result<Opened> {
+pub(crate) fn start(client: IAudioClient, device: Option<String>, flags: u32) -> Result<Opened> {
     initialize(&client, flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK)?;
     let event = unsafe { CreateEventW(None, false, false, None)? };
     let opened = |client: &IAudioClient| -> Result<IAudioCaptureClient> {
@@ -366,11 +381,11 @@ pub(super) fn start(client: IAudioClient, device: Option<String>, flags: u32) ->
     }
 }
 
-pub(super) fn enumerator() -> Result<IMMDeviceEnumerator> {
+pub(crate) fn enumerator() -> Result<IMMDeviceEnumerator> {
     unsafe { CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL) }
 }
 
-pub(super) fn device_id(device: &IMMDevice) -> Result<String> {
+pub(crate) fn device_id(device: &IMMDevice) -> Result<String> {
     unsafe {
         let raw = device.GetId()?;
         let id = raw.to_string().unwrap_or_default();
@@ -379,13 +394,13 @@ pub(super) fn device_id(device: &IMMDevice) -> Result<String> {
     }
 }
 
-pub(super) fn default_device(flow: EDataFlow) -> Result<(IMMDevice, String)> {
+pub(crate) fn default_device(flow: EDataFlow) -> Result<(IMMDevice, String)> {
     let device = unsafe { enumerator()?.GetDefaultAudioEndpoint(flow, eConsole)? };
     let id = device_id(&device)?;
     Ok((device, id))
 }
 
-pub(super) fn plugged(id: &str) -> Option<IMMDevice> {
+pub(crate) fn plugged(id: &str) -> Option<IMMDevice> {
     let device = unsafe { enumerator().ok()?.GetDevice(&HSTRING::from(id)).ok()? };
     let state = unsafe { device.GetState().ok()? };
     (state == DEVICE_STATE_ACTIVE).then_some(device)

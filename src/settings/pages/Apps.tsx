@@ -5,7 +5,8 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type AppView, type Choice, type FieldView } from "../../api";
+import { api, type AppView, type Choice, type FieldView, type Hotkey } from "../../api";
+import { HotkeyField } from "../HotkeyField";
 import { Glyph, Tile, type GlyphName } from "../icons";
 import { useNav } from "../Navigator";
 import { useSettings } from "../state";
@@ -16,7 +17,11 @@ const ICONS: Record<AppView["icon"], { glyph: GlyphName; color: string }> = {
   calculator: { glyph: "calculator", color: "var(--c-orange)" },
   siren: { glyph: "siren", color: "var(--c-red)" },
   clock: { glyph: "clock", color: "var(--c-indigo)" },
+  replay: { glyph: "replay", color: "var(--c-pink)" },
 };
+
+const isHotkey = (value: unknown): value is Hotkey =>
+  typeof value === "object" && value !== null && typeof (value as Hotkey).code === "string";
 
 /** A choice of this many options or fewer fits a row as a segmented control. */
 const SEGMENTS = 3;
@@ -197,7 +202,7 @@ export function TermsPage({ id }: { id: string }) {
 function FieldRow({ app, field }: { app: AppView; field: FieldView }) {
   const { t } = useTranslation();
   const { go } = useNav();
-  const { appValue, setAppValue } = useSettings();
+  const { settings, appValue, setAppValue } = useSettings();
   const value = appValue(app, field.key);
   const [shown, setShown] = useState<Choice | null>(null);
   useEffect(() => {
@@ -264,6 +269,22 @@ function FieldRow({ app, field }: { app: AppView; field: FieldView }) {
             onChange={(v) => setAppValue(app.id, field.key, v)}
           />
         </Row>
+      );
+    case "hotkey":
+      return (
+        <HotkeyField
+          label={field.label}
+          sub={field.sub || undefined}
+          value={isHotkey(value) ? value : null}
+          onChange={(key) => setAppValue(app.id, field.key, key)}
+          printScreen={false}
+          others={[
+            { key: settings.screenshotKey, is: "shot" },
+            { key: settings.areaKey, is: "area" },
+            { key: settings.recordKey, is: "record" },
+            { key: settings.scanKey, is: "scan" },
+          ]}
+        />
       );
     // Drawn with the first app that declares one.
     default:

@@ -31,6 +31,8 @@ const same = (a: Hotkey | null, b: Hotkey | null) =>
 
 interface Props {
   label: string;
+  /** A line under the label, as other rows have. */
+  sub?: string;
   value: Hotkey | null;
   onChange: (key: Hotkey | null) => void;
   printScreen: boolean;
@@ -46,7 +48,7 @@ const TAKEN_BY = {
 } as const;
 
 /** A row of a settings group: the key, and the buttons to change it. */
-export function HotkeyField({ label, value, onChange, printScreen, others }: Props) {
+export function HotkeyField({ label, sub, value, onChange, printScreen, others }: Props) {
   const { t } = useTranslation();
   const [check, setCheck] = useState<KeyCheck | null>(null);
   const [recording, setRecording] = useState(false);
@@ -132,7 +134,10 @@ export function HotkeyField({ label, value, onChange, printScreen, others }: Pro
   return (
     <div className="row block noicon">
       <div className="line">
-        <span className="label">{label}</span>
+        <span className="label">
+          {label}
+          {sub && <small>{sub}</small>}
+        </span>
         <span className={`kbd ${recording ? "recording" : ""} ${!recording && !value ? "none" : ""}`}>{shown}</span>
         <Mini
           onClick={() => {

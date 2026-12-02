@@ -8,7 +8,8 @@ use windows::{
     UI::{Color, Composition::SpriteVisual},
     Win32::Graphics::DirectWrite::{
         DWRITE_FONT_FEATURE, DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, DWRITE_FONT_STRETCH_NORMAL,
-        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_LINE_SPACING_METHOD_UNIFORM,
+        DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_WEIGHT, DWRITE_LINE_METRICS,
+        DWRITE_LINE_SPACING_METHOD_UNIFORM,
         DWRITE_TEXT_METRICS, DWRITE_TEXT_RANGE, DWRITE_WORD_WRAPPING_NO_WRAP, IDWriteTextLayout,
         IDWriteTextLayout1,
     },
@@ -35,7 +36,6 @@ pub struct Para {
 pub struct Paragraph {
     pub visual: SpriteVisual,
     pub width: f32,
-    pub height: f32,
 }
 
 impl Comp {
@@ -118,6 +118,36 @@ impl Comp {
             .unwrap_or((0.0, p.line.unwrap_or(p.size)))
     }
 
+    /// Middle of the capitals from the top of a one-line paragraph: a label is centered on a
+    /// button by it, since the line box keeps room for descenders and leaves the text raised.
+    pub fn para_cap_middle(&self, p: &Para) -> f32 {
+        self.para_letters(p)
+            .map(|(baseline, cap, _)| baseline - cap / 2.0)
+            .unwrap_or_else(|_| self.paragraph_size("Н", p, None).1 / 2.0)
+    }
+
+    /// Like `para_cap_middle`, by the lowercase height: for a sign that sits low, such as ×.
+    pub fn para_x_middle(&self, p: &Para) -> f32 {
+        self.para_letters(p)
+            .map(|(baseline, _, x)| baseline - x / 2.0)
+            .unwrap_or_else(|_| self.paragraph_size("н", p, None).1 / 2.0)
+    }
+
+    /// The first line's baseline, the cap height and the x-height, in px.
+    fn para_letters(&self, p: &Para) -> Result<(f32, f32, f32)> {
+        let (layout, _, _) = self.para_layout("Н", p, None)?;
+        let mut lines = [DWRITE_LINE_METRICS::default()];
+        let mut count = 0;
+        unsafe { layout.GetLineMetrics(Some(&mut lines), &mut count)? };
+        let metrics = self.font_metrics(self.face(), p.weight)?;
+        let em = f32::from(metrics.designUnitsPerEm.max(1));
+        Ok((
+            lines[0].baseline,
+            f32::from(metrics.capHeight) / em * p.size,
+            f32::from(metrics.xHeight) / em * p.size,
+        ))
+    }
+
     /// `scale`: the monitor's, the text is drawn in its physical pixels.
     pub fn paragraph(
         &self,
@@ -126,16 +156,11 @@ impl Comp {
         width: Option<f32>,
         scale: f32,
     ) -> Result<Paragraph> {
-        let (layout, w, h) = self.para_layout(content, p, width)?;
-        let surface = self.text_surface()?;
+        let (layout, w, h) = self.para_layout(content, p, width)?;        let surface = self.text_surface()?;
         let size = self.draw_layout(&surface, &layout, (w, h), p.color, scale)?;
         let visual = self.compositor.CreateSpriteVisual()?;
         visual.SetBrush(&self.compositor.CreateSurfaceBrushWithSurface(&surface)?)?;
         visual.SetSize(v2(size.X, size.Y))?;
-        Ok(Paragraph {
-            visual,
-            width: w,
-            height: h,
-        })
+        Ok(Paragraph { visual, width: w })
     }
 }

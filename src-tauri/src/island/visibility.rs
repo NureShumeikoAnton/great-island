@@ -66,6 +66,7 @@ impl App {
         if fullscreen != self.fullscreen {
             self.fullscreen = fullscreen;
             self.sync_visibility();
+            self.sync_replay();
         }
         if self.hidden.is_some_and(Hidden::expired) {
             self.set_hidden(None);

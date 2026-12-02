@@ -26,12 +26,11 @@ use super::{
     view::{MAX_MICROPHONES, PanelModel, button_center},
 };
 use crate::{
-    capture::{Area, Source},
+    capture::{Area, Source, video::Plan},
     control::ControlId,
     journal,
     lang::tr,
     record::{
-        Plan,
         adapters::{Hearing, Meter, microphones},
         choice::Choice,
         meter::{BARS, Bars},
@@ -271,7 +270,7 @@ impl App {
             weight_mb: Plan::new(
                 open.panel.area.unwrap_or(whole),
                 (whole.width, whole.height),
-                &self.settings.record,
+                self.settings.record.recipe().format,
             )
             .map_or(0, |plan| plan.megabytes_per_minute()),
             hearing: open.hearing != Hearing::Failed,

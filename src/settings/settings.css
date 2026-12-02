@@ -251,9 +251,6 @@ button {
   font-size: 12px;
   line-height: 1.35;
   color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .row .val {
@@ -595,8 +592,12 @@ button.link {
   box-shadow: 0 0 0 1px var(--accent);
 }
 
+/* A path loses its middle to the row's width rather than wrapping. */
 .row.folder .label small {
   user-select: text;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .spin {

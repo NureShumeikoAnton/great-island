@@ -3,9 +3,10 @@
 
 use crate::capture::Area;
 
-use super::{
-    choice::{Balance, Choice, Codec, Quality, Rate},
-    sound::Sound,
+use super::choice::Choice;
+use crate::capture::{
+    sound::{Balance, Sound},
+    video::{Codec, Quality, Rate},
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

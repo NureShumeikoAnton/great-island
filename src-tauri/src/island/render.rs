@@ -185,6 +185,7 @@ impl ViewInput {
             scan: self.scan.as_ref().map(ScanInput::model),
             apps: self.apps.as_ref().map(|a| AppsModel {
                 tiles: &a.tiles,
+                row_scroll: a.row_scroll,
                 page: a.page.as_ref().map(|p| PageModel {
                     id: p.id,
                     title: &p.title,
@@ -244,7 +245,7 @@ impl App {
             _ if notice == Some(NoticeKind::Recording) && self.recording.live.is_some() => {
                 Mode::Recording
             }
-            _ if notice == Some(NoticeKind::Clip) && self.recording.clip.is_some() => Mode::Card,
+            _ if notice == Some(NoticeKind::Clip) && self.clip.is_some() => Mode::Card,
             _ if notice == Some(NoticeKind::Discarded) => Mode::Discarded,
             _ if matches!(
                 notice,
@@ -307,7 +308,7 @@ impl App {
                 awake: self.controls.is_on(ControlId::KeepAwake),
                 problem: !self.problems.missed.is_empty(),
                 battery: self.battery_badge(),
-                app: self.app_badge(),
+                apps: self.app_badges(),
             },
             card: match mode {
                 Mode::Card => self.card(),

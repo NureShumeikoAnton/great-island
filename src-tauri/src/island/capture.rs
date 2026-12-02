@@ -1,13 +1,13 @@
-//! What the screenshot and the recording share on the island: what is captured, keeping the
-//! island itself out of it, and the card both end in.
+//! What the screenshot, the recording and the instant replay share on the island: what is
+//! captured, keeping the island itself out of it, and the card they end in.
 //!
 //! - **The source.** `capture_source` is the whole monitor with the island. An area picked in
 //!   the selection (`select.rs`) is a smaller rectangle on it: the screenshot cuts it out of
 //!   its capture, the recording records it.
 //! - **Hiding.** The island stays on the monitor but is absent from captures while a shot is
 //!   being taken or waits on its card, and for the whole recording.
-//! - **The card.** One view (`view/card.rs`) with two owners: a taken screenshot and a finished
-//!   recording. Both can exist at once; the notice queue decides which one is on screen, and
+//! - **The card.** One view (`view/card.rs`) with two owners: a taken screenshot and a video
+//!   (a finished recording or a replay's clip, the newer one). Both can exist at once; the notice queue decides which one is on screen, and
 //!   that one gets the click, Ctrl+C and Ctrl+X.
 //! - **The windows.** A screenshot opens in the screenshot viewer, a recording in the video window
 //!   (`watch.rs`); both can be open. The island's status (`Mode::Viewing`) belongs to the one
@@ -21,7 +21,12 @@ use super::{
     view::{CardPhase, Mode, Video},
 };
 use crate::{
-    capture::{Image, Source, Status, adapters as system},
+    capture::{
+        Image, Source, Status,
+        adapters::{self as system, SystemClipboard, videos::TempShelf},
+        video::Take,
+    },
+    fault::{Fault, What},
     journal,
     lang::tr,
     platform,
@@ -46,6 +51,15 @@ pub(super) enum Front {
     Video,
 }
 
+/// A video on the card: a finished recording or a clip the replay saved.
+pub(super) struct Clip {
+    pub(super) take: Take,
+    pub(super) thumb: Arc<Image>,
+    /// The last frame at the flight's size: it flies into the video window.
+    pub(super) still: Arc<Image>,
+    pub(super) replay: bool,
+}
+
 pub(super) struct Card {
     pub(super) thumb: Arc<Image>,
     pub(super) status: Status,
@@ -61,6 +75,7 @@ impl App {
 
     pub(super) fn sync_capture_hiding(&self) {
         let hidden = self.recording.live.is_some()
+            || self.replay_runs()
             || self.shots.taken.is_some()
             || self.stage.has(NoticeKind::Shutter)
             || self.stage.has(NoticeKind::Scan);
@@ -68,11 +83,11 @@ impl App {
     }
 
     pub(super) fn has_card(&self) -> bool {
-        self.shots.taken.is_some() || self.recording.clip.is_some()
+        self.shots.taken.is_some() || self.clip.is_some()
     }
 
     pub(super) fn card(&self) -> Option<Card> {
-        match (&self.shots.taken, &self.recording.clip) {
+        match (&self.shots.taken, &self.clip) {
             (_, Some(clip)) if self.showing_clip() => Some(Card {
                 thumb: clip.thumb.clone(),
                 status: clip.take.status(),
@@ -80,6 +95,7 @@ impl App {
                 video: Some(Video {
                     duration_ms: clip.take.duration_ms(),
                     bytes: clip.take.bytes(),
+                    replay: clip.replay,
                 }),
             }),
             (Some(taken), _) => Some(Card {
@@ -89,6 +105,62 @@ impl App {
                 video: None,
             }),
             _ => None,
+        }
+    }
+
+    /// A new video takes the card: the previous one goes. Returns whether the queue changed.
+    pub(super) fn post_clip(&mut self, take: Take, thumb: Option<Image>, replay: bool) -> bool {
+        let still = thumb.unwrap_or_else(blank_thumb);
+        self.clip = Some(Clip {
+            take,
+            thumb: Arc::new(still.preview(THUMB_WIDTH)),
+            still: Arc::new(still),
+            replay,
+        });
+        let changed = self.stage.post(NoticeKind::Clip, self.now_ms());
+        self.sync_card_keys();
+        changed
+    }
+
+    pub(super) fn showing_clip(&self) -> bool {
+        self.clip.is_some()
+            && self
+                .stage
+                .shown()
+                .notice
+                .is_some_and(|n| n.kind == NoticeKind::Clip)
+    }
+
+    pub(super) fn copy_clip(&mut self, only: bool) {
+        let mut clipboard = SystemClipboard::new(self.island);
+        let Some(clip) = &mut self.clip else {
+            return;
+        };
+        let done = if only {
+            clip.take.cut(&mut clipboard, &mut TempShelf::new())
+        } else {
+            clip.take.copy(&mut clipboard)
+        };
+        match done {
+            Ok(()) => {
+                self.set_timer(timers::CLIP_CLOSE, QUICK_CLOSE_MS);
+                self.render();
+            }
+            Err(failed) => self.report(Fault::new(What::Copy, failed)),
+        }
+    }
+
+    pub(super) fn on_clip_close(&mut self) {
+        self.kill_timer(timers::CLIP_CLOSE);
+        let changed = self.stage.end(NoticeKind::Clip, self.now_ms());
+        self.after_stage(changed);
+    }
+
+    pub(super) fn sync_clip(&mut self) {
+        if self.clip.is_some() && !self.stage.has(NoticeKind::Clip) {
+            self.clip = None;
+            self.kill_timer(timers::CLIP_CLOSE);
+            self.sync_card_keys();
         }
     }
 
@@ -205,5 +277,19 @@ impl App {
             return false;
         }
         self.stage.end(NoticeKind::Viewing, self.now_ms())
+    }
+}
+
+/// When the last frame could not be read back: a dark placeholder of screen proportions.
+fn blank_thumb() -> Image {
+    let (width, height) = (48, 30);
+    let mut pixels = vec![0x2C; (width * height * 4) as usize];
+    for alpha in pixels.iter_mut().skip(3).step_by(4) {
+        *alpha = 255;
+    }
+    Image {
+        width,
+        height,
+        pixels,
     }
 }

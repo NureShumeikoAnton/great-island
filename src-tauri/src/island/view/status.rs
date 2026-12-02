@@ -20,29 +20,39 @@ pub struct Modes {
     pub problem: bool,
     /// The critical charge's percentage.
     pub battery: Option<u8>,
-    /// An app's sign while something goes on in it (an air raid alert).
-    pub app: Option<crate::apps::Icon>,
+    /// The apps' signs while something goes on in them (an air raid alert, the replay), in the
+    /// row's order, each with whether it is paler: the activity waits.
+    pub apps: [Option<(crate::apps::Icon, bool)>; APP_BADGES],
 }
 
+/// The apps' signs on the collapsed island at most.
+pub const APP_BADGES: usize = 3;
+
 impl Modes {
-    fn glyphs(self) -> impl Iterator<Item = Glyph> {
-        let app = self.app.map(|icon| match icon {
-            crate::apps::Icon::Calculator => Glyph::Calculator,
-            crate::apps::Icon::Siren => Glyph::Siren,
-            crate::apps::Icon::Clock => Glyph::ClockFace,
+    /// Each sign and whether it is paler.
+    fn glyphs(self) -> impl Iterator<Item = (Glyph, bool)> {
+        let apps = self.apps.into_iter().flatten().map(|(icon, dim)| {
+            let glyph = match icon {
+                crate::apps::Icon::Calculator => Glyph::Calculator,
+                crate::apps::Icon::Siren => Glyph::Siren,
+                crate::apps::Icon::Clock => Glyph::ClockFace,
+                crate::apps::Icon::Replay => Glyph::InstantReplay,
+            };
+            (glyph, dim)
         });
         [
-            self.problem.then_some(Glyph::Problem),
-            self.quiet.then_some(Glyph::Moon),
-            self.awake.then_some(Glyph::Coffee),
-            app,
+            self.problem.then_some((Glyph::Problem, false)),
+            self.quiet.then_some((Glyph::Moon, false)),
+            self.awake.then_some((Glyph::Coffee, false)),
         ]
         .into_iter()
         .flatten()
+        .chain(apps)
     }
 }
 
 const BADGE: f32 = 12.0;
+const DIM_BADGE: f32 = 0.45;
 const BADGE_GAP: f32 = 5.0;
 const BADGES_AFTER: f32 = 10.0;
 const CRITICAL: &str = "#FF453A";
@@ -113,10 +123,11 @@ impl Scene {
             )?;
             x += self.battery_badge_width(percent);
         }
-        for (i, glyph) in modes.glyphs().enumerate() {
+        for (i, (glyph, dim)) in modes.glyphs().enumerate() {
+            let alpha = if dim { DIM_BADGE } else { 1.0 };
             let icon = self
                 .comp
-                .glyph(glyph, BADGE, super::color(MUTED, 1.0), self.scale)?;
+                .glyph(glyph, BADGE, super::color(MUTED, alpha), self.scale)?;
             self.place(
                 root,
                 &icon,

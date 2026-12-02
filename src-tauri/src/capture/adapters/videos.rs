@@ -1,7 +1,7 @@
-//! Recording files: the folder, free disk space, the shelf for Ctrl+X. The clipboard is the
-//! shared one from `capture`.
+//! Video files of the recording and the instant replay: their folder, removing one, the shelf
+//! for Ctrl+X.
 
-use super::super::{FileClipboard, Shelf};
+use super::super::video::{FileClipboard, Shelf};
 use crate::{
     capture::adapters::{SystemClipboard, free_name, known_folder},
     fault::{Cause, Failed},
@@ -12,10 +12,7 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
-use windows::{
-    Win32::{Storage::FileSystem::GetDiskFreeSpaceExW, UI::Shell::FOLDERID_Videos},
-    core::HSTRING,
-};
+use windows::Win32::UI::Shell::FOLDERID_Videos;
 
 /// Recordings stashed by Ctrl+X live this long; the clipboard has moved on by then.
 const SHELF_LIFE: Duration = Duration::from_secs(24 * 60 * 60);
@@ -41,6 +38,8 @@ pub fn remove(path: &Path) -> Result<(), Failed> {
 
 const ERROR_SHARING_VIOLATION: i32 = 32;
 
+/// Videos\Screen Recordings, named in the interface language. A folder made under the other
+/// language is reused, so switching language doesn't split the recordings.
 pub fn default_dir() -> PathBuf {
     let videos = known_folder(&FOLDERID_Videos).unwrap_or_else(|| PathBuf::from("."));
     let current = lang::current();
@@ -69,14 +68,14 @@ pub fn reserve(dir: &Path, stem: &str) -> Result<PathBuf, Failed> {
     Ok(free_name(dir, stem, "mp4"))
 }
 
-pub fn free_space(dir: &Path) -> Option<u64> {
-    let mut free = 0u64;
-    unsafe { GetDiskFreeSpaceExW(&HSTRING::from(dir), Some(&mut free), None, None) }.ok()?;
-    Some(free)
-}
-
 pub struct TempShelf {
     dir: PathBuf,
+}
+
+impl Default for TempShelf {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl TempShelf {

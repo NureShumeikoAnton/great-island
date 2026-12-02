@@ -23,6 +23,7 @@
   "page.language": "Language",
   "page.about": "About",
   "page.journal": "Journal",
+  "page.developer": "For developers",
   "page.sound": "Sound",
   "page.monitor": "Display",
   "when.today": "today at {{time}}",
@@ -185,5 +186,14 @@
   "apps.search": "Search",
   "apps.nothing_found": "Nothing found",
   "apps.add_item": "Add…",
-  "apps.remove_item": "Remove"
+  "apps.remove_item": "Remove",
+  "developer.replay": "Instant replay",
+  "developer.replay_run": "Run the test",
+  "developer.replay_sub": "Two minutes of recording the primary screen in the background",
+  "developer.replay_footer": "The test runs the instant replay apart from the island and saves a report: the computer, the video card, the load and the saved clips. The videos are deleted after the test; nothing from the screen goes into the report. The report is sent to the developer by hand.",
+  "developer.running": "Testing",
+  "developer.ready": "Report ready",
+  "developer.show": "Show report",
+  "developer.show_failed": "Couldn't open the report's folder",
+  "developer.start_failed": "Couldn't start the test"
 }

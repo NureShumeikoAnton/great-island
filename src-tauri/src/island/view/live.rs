@@ -57,6 +57,8 @@ pub fn glyph(symbol: Symbol) -> Glyph {
         Symbol::Pause => Glyph::Pause,
         Symbol::Again => Glyph::Replay,
         Symbol::Flag => Glyph::Flag,
+        Symbol::Replay => Glyph::InstantReplay,
+        Symbol::Save => Glyph::Save,
     }
 }
 

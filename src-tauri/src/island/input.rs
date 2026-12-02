@@ -98,7 +98,7 @@ impl App {
             self.field_drag(x);
             return;
         }
-        if self.row_move(x, y) {
+        if self.swipe_move(x, y) || self.row_move(x, y) {
             return;
         }
         if self.pointer.seeking {
@@ -113,6 +113,9 @@ impl App {
         }
         if self.pointer.balancing {
             self.slide_balance(x, false);
+            return;
+        }
+        if self.steps_drag(x) {
             return;
         }
         let hit = self
@@ -171,7 +174,11 @@ impl App {
         let (x, y) = self.logical(p);
         let hit = self.scene.hit_test(x, y);
         if self.app_open() {
-            self.row_press(x, y);
+            self.swipe_press(x, y);
+        }
+        self.row_press(x, y);
+        if self.steps_press(x, y) {
+            return;
         }
         if let Some(Hit::Field(action)) = hit {
             self.field_press(action, x);
@@ -272,7 +279,7 @@ impl App {
             }
             return;
         }
-        if self.row_release(x) {
+        if self.swipe_release(x) || self.row_release() {
             self.pointer.pressed = None;
             self.kill_timer(timers::GESTURE);
             return;
@@ -295,6 +302,9 @@ impl App {
                 let _ = ReleaseCapture();
             }
             self.slide_balance(x, true);
+            return;
+        }
+        if self.steps_release() {
             return;
         }
         if let Some(start) = self.pointer.sliding.take() {
@@ -334,6 +344,9 @@ impl App {
     }
 
     pub(super) fn on_wheel(&mut self, delta: i32, horizontal: bool) {
+        if self.row_wheel(delta, horizontal) {
+            return;
+        }
         if !horizontal && self.app_open() && self.wheel_page(delta) {
             return;
         }
@@ -398,6 +411,7 @@ impl App {
     }
 
     pub(super) fn on_capture_lost(&mut self) {
+        self.swipe_cancel();
         self.row_cancel();
         self.cancel_hold();
         self.release_control();
@@ -409,6 +423,7 @@ impl App {
         }
         self.pointer.pressed = None;
         self.pointer.seeking = false;
+        self.steps_cancel();
         log(self.scene.set_pressed(None));
         if let Some(output) = self.pointer.gestures.cancel() {
             self.on_gesture(output);

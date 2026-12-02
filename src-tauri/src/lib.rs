@@ -25,6 +25,7 @@ mod lang;
 mod loudness;
 /// Public for `examples/media_probe.rs`: media-session probe on live players.
 pub mod media;
+mod mf;
 /// Public for `examples/edit_probe.rs`: opening and saving a real recording for the editor.
 pub mod montage;
 /// Public for `examples/power_probe.rs`: the battery and the load read live.
@@ -35,6 +36,8 @@ mod platform;
 pub mod play;
 mod record;
 mod region;
+/// Public for `examples/replay_probe.rs`: the replay's engine on the real screen.
+pub mod replay;
 mod ringtone;
 mod scheduler;
 mod select;
@@ -61,6 +64,10 @@ pub fn run() {
     }
     if has("--unregister") {
         files::adapters::association::unregister();
+        return;
+    }
+    if has("--replay-test") {
+        replay::adapters::probe::start_from_settings();
         return;
     }
     if has("--settings") {

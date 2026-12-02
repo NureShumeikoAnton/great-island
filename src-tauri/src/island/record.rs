@@ -26,28 +26,31 @@
 
 use super::{
     App,
-    capture::{PREVIEW_WIDTH, QUICK_CLOSE_MS, THUMB_WIDTH},
+    capture::PREVIEW_WIDTH,
     marks::{LEAVE_MS, Marks},
     timers,
 };
 use crate::{
     capture::{
-        Image, Source,
-        adapters::{self as system, SystemClipboard},
+        Source,
+        adapters::{
+            self as system,
+            sound::{Note, microphone_ready},
+            videos::{TempShelf, usable_dir},
+        },
+        sound::{Input, Sound},
+        video::{Clock, Recipe, Take},
     },
     fault::{Fault, What},
     journal,
     lang::tr,
     record::{
-        Clock, Take,
-        adapters::{self as files, Ending, Engine, Event, Note, Setup, TempShelf},
-        choice::Choice,
+        adapters::{Ending, Engine, Event, Setup},
         file_stem,
-        sound::{Input, Sound},
     },
     stage::NoticeKind,
 };
-use std::{cell::Cell, rc::Rc, sync::Arc};
+use std::{cell::Cell, rc::Rc};
 use windows::Win32::{
     Foundation::{HWND, LPARAM, WPARAM},
     UI::WindowsAndMessaging::PostMessageW,
@@ -81,18 +84,10 @@ impl Live {
     }
 }
 
-pub(super) struct Clip {
-    pub(super) take: Take,
-    pub(super) thumb: Arc<Image>,
-    /// The last frame at the flight's size: it flies into the video window.
-    pub(super) still: Arc<Image>,
-}
-
 pub(super) struct Recording {
     pub(super) live: Option<Live>,
     /// Seconds left before the recording starts.
     pub(super) countdown: Option<u32>,
-    pub(super) clip: Option<Clip>,
     /// Since when the recording counts (island ms), for the control center's button.
     since: Rc<Cell<Option<u64>>>,
     /// What the recording being started will hear: decided at the press, before the countdown.
@@ -112,7 +107,6 @@ impl Recording {
         Self {
             live: None,
             countdown: None,
-            clip: None,
             since,
             sound: Sound::Off,
             mic_said: false,
@@ -198,7 +192,7 @@ impl App {
         if !wanted.microphone() {
             return Some(wanted);
         }
-        let Err(failed) = files::microphone_ready(self.settings.record.microphone.as_deref())
+        let Err(failed) = microphone_ready(self.settings.record.microphone.as_deref())
         else {
             self.recording.mic_said = false;
             return Some(wanted);
@@ -263,7 +257,7 @@ impl App {
         self.sync_clip();
 
         let source = self.recording.area.unwrap_or_else(|| self.capture_source());
-        let (dir, fallback) = files::usable_dir(&self.settings.recordings_dir);
+        let (dir, fallback) = usable_dir(&self.settings.recordings_dir);
         let stem = file_stem(&system::now());
         // HWND can't cross threads, a number can.
         let service = self.service.0 as isize;
@@ -279,10 +273,11 @@ impl App {
         system::hide_from_capture(self.island, true);
         let setup = Setup {
             thumb_width: PREVIEW_WIDTH,
-            choice: Choice {
+            recipe: Recipe {
                 sound: self.recording.sound,
-                ..self.settings.record.clone()
+                ..self.settings.record.recipe()
             },
+            fade: self.settings.record.fade,
         };
         let engine = match Engine::start(source, &dir, &stem, setup, notify) {
             Ok(engine) => engine,
@@ -304,6 +299,7 @@ impl App {
             muted: self.recording.sound.microphone().then_some(false),
         });
         self.recording.since.set(Some(now));
+        self.sync_replay();
         self.sync_marks();
         self.close_menu();
         let changed = self.stage.post(NoticeKind::Recording, now);
@@ -406,6 +402,7 @@ impl App {
             self.recording.area = None;
             self.sync_marks();
             self.sync_capture_hiding();
+            self.sync_replay();
             let now = self.now_ms();
             let mut changed = self.stage.end(NoticeKind::Recording, now);
             match event {
@@ -434,14 +431,8 @@ impl App {
                             self.report(Fault::new(What::RecordBroken, failed));
                         }
                     }
-                    let still = thumb.unwrap_or_else(blank_thumb);
-                    self.recording.clip = Some(Clip {
-                        take: Take::new(path, duration_ms, bytes, size),
-                        thumb: Arc::new(still.preview(THUMB_WIDTH)),
-                        still: Arc::new(still),
-                    });
-                    changed |= self.stage.post(NoticeKind::Clip, now);
-                    self.sync_card_keys();
+                    let take = Take::new(path, duration_ms, bytes, size);
+                    changed |= self.post_clip(take, thumb, false);
                 }
                 Event::Cancelled => changed |= self.stage.post(NoticeKind::Discarded, now),
                 Event::Failed { started, failed } => {
@@ -473,48 +464,6 @@ impl App {
         }
     }
 
-    pub(super) fn showing_clip(&self) -> bool {
-        self.recording.clip.is_some()
-            && self
-                .stage
-                .shown()
-                .notice
-                .is_some_and(|n| n.kind == NoticeKind::Clip)
-    }
-
-    pub(super) fn copy_clip(&mut self, only: bool) {
-        let mut clipboard = SystemClipboard::new(self.island);
-        let Some(clip) = &mut self.recording.clip else {
-            return;
-        };
-        let done = if only {
-            clip.take.cut(&mut clipboard, &mut TempShelf::new())
-        } else {
-            clip.take.copy(&mut clipboard)
-        };
-        match done {
-            Ok(()) => {
-                self.set_timer(timers::CLIP_CLOSE, QUICK_CLOSE_MS);
-                self.render();
-            }
-            Err(failed) => self.report(Fault::new(What::Copy, failed)),
-        }
-    }
-
-    pub(super) fn on_clip_close(&mut self) {
-        self.kill_timer(timers::CLIP_CLOSE);
-        let changed = self.stage.end(NoticeKind::Clip, self.now_ms());
-        self.after_stage(changed);
-    }
-
-    pub(super) fn sync_clip(&mut self) {
-        if self.recording.clip.is_some() && !self.stage.has(NoticeKind::Clip) {
-            self.recording.clip = None;
-            self.kill_timer(timers::CLIP_CLOSE);
-            self.sync_card_keys();
-        }
-    }
-
     /// Quitting or logging off: the file is closed properly before the process ends.
     pub(super) fn finish_recording(&mut self) {
         self.end_countdown();
@@ -527,19 +476,5 @@ impl App {
 
     pub(super) fn sweep_recordings(&self) {
         std::thread::spawn(|| TempShelf::new().sweep());
-    }
-}
-
-/// When the last frame could not be read back: a dark placeholder of screen proportions.
-fn blank_thumb() -> Image {
-    let (width, height) = (48, 30);
-    let mut pixels = vec![0x2C; (width * height * 4) as usize];
-    for alpha in pixels.iter_mut().skip(3).step_by(4) {
-        *alpha = 255;
-    }
-    Image {
-        width,
-        height,
-        pixels,
     }
 }

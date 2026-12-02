@@ -46,6 +46,43 @@ pub fn video_device() -> Result<ID3D11Device> {
     Err(last)
 }
 
+/// The computer's video cards: name, video memory and driver version.
+pub fn cards() -> Vec<String> {
+    use windows::Win32::Graphics::Dxgi::{
+        CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIDevice, IDXGIFactory1,
+    };
+    let Ok(factory) = (unsafe { CreateDXGIFactory1::<IDXGIFactory1>() }) else {
+        return Vec::new();
+    };
+    let mut cards = Vec::new();
+    let mut i = 0;
+    while let Ok(adapter) = unsafe { factory.EnumAdapters1(i) } {
+        i += 1;
+        let Ok(desc) = (unsafe { adapter.GetDesc1() }) else {
+            continue;
+        };
+        if desc.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0 {
+            continue;
+        }
+        let end = desc.Description.iter().position(|&c| c == 0).unwrap_or(desc.Description.len());
+        let name = String::from_utf16_lossy(&desc.Description[..end]);
+        // The user-mode driver's version, four 16-bit parts.
+        let driver = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }.map_or_else(
+            |_| "?".to_string(),
+            |v| {
+                let v = v as u64;
+                format!("{}.{}.{}.{}", v >> 48, (v >> 32) & 0xFFFF, (v >> 16) & 0xFFFF, v & 0xFFFF)
+            },
+        );
+        cards.push(format!(
+            "{name}, {} MB, driver {driver}, vendor {:04X}",
+            desc.DedicatedVideoMemory / (1024 * 1024),
+            desc.VendorId
+        ));
+    }
+    cards
+}
+
 pub fn manager(device: &ID3D11Device) -> Result<IMFDXGIDeviceManager> {
     let mut token = 0;
     let mut manager = None;

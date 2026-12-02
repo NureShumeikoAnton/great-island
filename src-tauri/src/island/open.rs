@@ -32,7 +32,8 @@ use crate::{
     },
     journal,
     lang::tr,
-    montage::adapters::{Session, reader},
+    mf::Session,
+    montage::adapters::reader,
     platform,
     shot::Saved,
 };

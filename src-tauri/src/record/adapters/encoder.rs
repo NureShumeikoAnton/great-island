@@ -7,11 +7,16 @@
 //! The file always has an AAC sound track, silent when nothing is recorded: Telegram sends
 //! a video without one as a GIF.
 
-use super::super::{
-    Codec, Plan, SOUND_BITRATE,
-    sound::{CHANNELS, RATE},
+use crate::{
+    capture::{
+        adapters::encode::{QUALITY, aac_type, frames_type, pcm_sample, pcm_type, video_type},
+        sound::{CHANNELS, RATE},
+        video::{Plan, SECOND},
+    },
+    gpu,
+    lang::tr,
+    mf::attributes,
 };
-use crate::{gpu, lang::tr};
 use std::path::Path;
 use windows::{
     Win32::{
@@ -22,29 +27,16 @@ use windows::{
         Media::MediaFoundation::{
             CODECAPI_AVEncCommonQuality, CODECAPI_AVEncCommonRateControlMode,
             CODECAPI_AVEncMPVGOPSize, IMF2DBuffer, IMFAttributes, IMFByteStream,
-            IMFDXGIDeviceManager, IMFMediaBuffer, IMFSinkWriter, MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-            MF_MT_AUDIO_BITS_PER_SAMPLE, MF_MT_AUDIO_BLOCK_ALIGNMENT, MF_MT_AUDIO_NUM_CHANNELS,
-            MF_MT_AUDIO_SAMPLES_PER_SECOND, MF_MT_AVG_BITRATE, MF_MT_DEFAULT_STRIDE,
-            MF_MT_FRAME_RATE, MF_MT_FRAME_SIZE, MF_MT_INTERLACE_MODE, MF_MT_MAJOR_TYPE,
-            MF_MT_MPEG2_PROFILE, MF_MT_PIXEL_ASPECT_RATIO, MF_MT_SUBTYPE,
+            IMFDXGIDeviceManager, IMFMediaBuffer, IMFSinkWriter, MF_MT_DEFAULT_STRIDE,
             MF_READWRITE_ENABLE_HARDWARE_TRANSFORMS, MF_SINK_WRITER_D3D_MANAGER,
-            MF_TRANSCODE_CONTAINERTYPE, MFAudioFormat_AAC, MFAudioFormat_PCM, MFCreateAttributes,
-            MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer, MFCreateMediaType,
-            MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL, MFMediaType_Audio,
-            MFMediaType_Video, MFTranscodeContainerType_MPEG4, MFVideoFormat_H264,
-            MFVideoFormat_HEVC, MFVideoFormat_RGB32, MFVideoInterlace_Progressive,
-            eAVEncCommonRateControlMode_Quality, eAVEncH264VProfile_High,
-            eAVEncH265VProfile_Main_420_8,
+            MF_TRANSCODE_CONTAINERTYPE, MFCreateDXGIDeviceManager, MFCreateDXGISurfaceBuffer,
+            MFCreateMemoryBuffer, MFCreateSample, MFCreateSinkWriterFromURL,
+            MFTranscodeContainerType_MPEG4, MFVideoFormat_RGB32,
+            eAVEncCommonRateControlMode_Quality,
         },
     },
-    core::{Error, GUID, HSTRING, Interface, Result},
+    core::{Error, HSTRING, Interface, Result},
 };
-
-/// Encoder quality, 0–100. Text on screen stays crisp; still parts cost almost nothing.
-const QUALITY: u32 = 70;
-
-/// Sample times and durations are in 100 ns units.
-pub const SECOND: u64 = 10_000_000;
 
 const SILENCE_CHUNK: usize = RATE as usize / 2;
 
@@ -68,30 +60,6 @@ pub struct Encoder {
     held: Option<Held>,
     // The sink writer uses the device through it; it must outlive the writer.
     _manager: IMFDXGIDeviceManager,
-}
-
-fn pack(hi: u32, lo: u32) -> u64 {
-    (u64::from(hi) << 32) | u64::from(lo)
-}
-
-fn subtype(codec: Codec) -> GUID {
-    match codec {
-        Codec::H264 => MFVideoFormat_H264,
-        Codec::Hevc => MFVideoFormat_HEVC,
-    }
-}
-
-fn profile(codec: Codec) -> u32 {
-    match codec {
-        Codec::H264 => eAVEncH264VProfile_High.0 as u32,
-        Codec::Hevc => eAVEncH265VProfile_Main_420_8.0 as u32,
-    }
-}
-
-fn attributes(count: u32) -> Result<IMFAttributes> {
-    let mut attrs = None;
-    unsafe { MFCreateAttributes(&mut attrs, count)? };
-    attrs.ok_or_else(Error::empty)
 }
 
 impl Encoder {
@@ -167,27 +135,11 @@ impl Encoder {
         let Some(stream) = self.audio else {
             return Ok(());
         };
-        let frames = (samples.len() / CHANNELS) as u64;
-        if frames == 0 {
+        let Some(sample) = pcm_sample(samples, self.audio_frames)? else {
             return Ok(());
-        }
-        let bytes = (samples.len() * 2) as u32;
-        let time = |frames: u64| frames * SECOND / u64::from(RATE);
-        unsafe {
-            let buffer = MFCreateMemoryBuffer(bytes)?;
-            let mut target = std::ptr::null_mut();
-            buffer.Lock(&mut target, None, None)?;
-            std::ptr::copy_nonoverlapping(samples.as_ptr() as *const u8, target, bytes as usize);
-            buffer.Unlock()?;
-            buffer.SetCurrentLength(bytes)?;
-            let sample = MFCreateSample()?;
-            sample.AddBuffer(&buffer)?;
-            let start = time(self.audio_frames);
-            sample.SetSampleTime(start as i64)?;
-            sample.SetSampleDuration((time(self.audio_frames + frames) - start) as i64)?;
-            self.writer.WriteSample(stream, &sample)?;
-        }
-        self.audio_frames += frames;
+        };
+        unsafe { self.writer.WriteSample(stream, &sample)? };
+        self.audio_frames += (samples.len() / CHANNELS) as u64;
         Ok(())
     }
 
@@ -295,24 +247,9 @@ fn open(
         let writer =
             MFCreateSinkWriterFromURL(&HSTRING::from(path), None::<&IMFByteStream>, &attrs)?;
 
-        let output = MFCreateMediaType()?;
-        output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        output.SetGUID(&MF_MT_SUBTYPE, &subtype(plan.codec))?;
-        output.SetUINT32(&MF_MT_AVG_BITRATE, plan.bitrate())?;
-        output.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
-        output.SetUINT32(&MF_MT_MPEG2_PROFILE, profile(plan.codec))?;
-        output.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
-        output.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
-        output.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
-        let stream = writer.AddStream(&output)?;
+        let stream = writer.AddStream(&video_type(plan)?)?;
 
-        let input = MFCreateMediaType()?;
-        input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Video)?;
-        input.SetGUID(&MF_MT_SUBTYPE, &MFVideoFormat_RGB32)?;
-        input.SetUINT32(&MF_MT_INTERLACE_MODE, MFVideoInterlace_Progressive.0 as u32)?;
-        input.SetUINT64(&MF_MT_FRAME_SIZE, pack(plan.width, plan.height))?;
-        input.SetUINT64(&MF_MT_FRAME_RATE, pack(plan.fps, 1))?;
-        input.SetUINT64(&MF_MT_PIXEL_ASPECT_RATIO, pack(1, 1))?;
+        let input = frames_type(plan, &MFVideoFormat_RGB32)?;
         if manager.is_none() {
             // Positive stride: rows top to bottom, as they come from the texture.
             input.SetUINT32(&MF_MT_DEFAULT_STRIDE, plan.width * 4)?;
@@ -341,27 +278,8 @@ fn open(
 
 fn sound_stream(writer: &IMFSinkWriter) -> Result<u32> {
     unsafe {
-        let output = MFCreateMediaType()?;
-        output.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-        output.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_AAC)?;
-        output.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-        output.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-        output.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, CHANNELS as u32)?;
-        output.SetUINT32(&MF_MT_AUDIO_AVG_BYTES_PER_SECOND, SOUND_BITRATE / 8)?;
-        let stream = writer.AddStream(&output)?;
-
-        let input = MFCreateMediaType()?;
-        input.SetGUID(&MF_MT_MAJOR_TYPE, &MFMediaType_Audio)?;
-        input.SetGUID(&MF_MT_SUBTYPE, &MFAudioFormat_PCM)?;
-        input.SetUINT32(&MF_MT_AUDIO_BITS_PER_SAMPLE, 16)?;
-        input.SetUINT32(&MF_MT_AUDIO_SAMPLES_PER_SECOND, RATE)?;
-        input.SetUINT32(&MF_MT_AUDIO_NUM_CHANNELS, CHANNELS as u32)?;
-        input.SetUINT32(&MF_MT_AUDIO_BLOCK_ALIGNMENT, CHANNELS as u32 * 2)?;
-        input.SetUINT32(
-            &MF_MT_AUDIO_AVG_BYTES_PER_SECOND,
-            RATE * CHANNELS as u32 * 2,
-        )?;
-        writer.SetInputMediaType(stream, &input, None::<&IMFAttributes>)?;
+        let stream = writer.AddStream(&aac_type()?)?;
+        writer.SetInputMediaType(stream, &pcm_type()?, None::<&IMFAttributes>)?;
         Ok(stream)
     }
 }

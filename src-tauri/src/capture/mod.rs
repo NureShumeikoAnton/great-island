@@ -7,10 +7,19 @@
 //! - [`Stamp`] is when it was taken, for the file name;
 //! - [`Status`] is what was decided about the file while its card is on the island.
 //!
-//! What each of them does with these is in `shot` and `record`. The Windows side both use
-//! (clipboard, file names, the shell, the screen) is in `adapters/`.
+//! - [`video`] and [`sound`] are a video of the screen with its sound track, the part the
+//!   recording and the instant replay share.
+//!
+//! What each of them does with these is in `shot`, `record` and `replay`. The Windows side they
+//! share (clipboard, file names, the shell, the screen, the sound inputs, scaling) is in
+//! `adapters/`.
 
 pub mod adapters;
+pub mod sound;
+pub mod video;
+
+/// A video being written stops when the disk has less free space than this.
+pub const DISK_RESERVE: u64 = 500 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {

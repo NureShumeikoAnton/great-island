@@ -123,6 +123,12 @@ export function MainPage() {
           opens
           onClick={() => go({ id: "journal" })}
         />
+        <Row
+          icon={{ glyph: "code", color: "var(--c-gray)" }}
+          label={t("page.developer")}
+          opens
+          onClick={() => go({ id: "developer" })}
+        />
       </Group>
     </>
   );

@@ -218,9 +218,10 @@ impl Scene {
         let close = match l.close {
             Some(r) => {
                 let mut pair = Vec::new();
+                let middle = comp.para_x_middle(&para(Style::Close));
                 for hex in [MUTED, TEXT] {
                     let x = text("×", Style::Close, None, Some(hex))?;
-                    let at = (r.x + (r.w - x.width) / 2.0, r.y + (r.h - x.height) / 2.0);
+                    let at = (r.x + (r.w - x.width) / 2.0, r.y + r.h / 2.0 - middle);
                     place(&root, &x.visual, at, scale)?;
                     pair.push(x.visual.cast::<Visual>()?);
                 }
@@ -369,6 +370,7 @@ impl Scene {
                 }
                 (Block::Buttons(buttons), Placed::Buttons(rects)) => {
                     let mut fills = Vec::new();
+                    let middle = comp.para_cap_middle(&para(Style::Button));
                     for (b, r) in buttons.iter().zip(rects) {
                         let hex = if b.primary { MAIN.0 } else { BUTTON.0 };
                         let brush = comp.brush(color(hex, 1.0))?;
@@ -382,10 +384,7 @@ impl Scene {
                         place(&root, &pill, (r.x, r.y), scale)?;
                         let label_hex = if b.primary { MAIN_LABEL } else { TEXT };
                         let label = text(&b.label, Style::Button, None, Some(label_hex))?;
-                        let at = (
-                            r.x + (r.w - label.width) / 2.0,
-                            r.y + (r.h - label.height) / 2.0,
-                        );
+                        let at = (r.x + (r.w - label.width) / 2.0, r.y + r.h / 2.0 - middle);
                         place(&root, &label.visual, at, scale)?;
                         fills.push((brush, b.primary));
                     }

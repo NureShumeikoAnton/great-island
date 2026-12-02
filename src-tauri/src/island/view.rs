@@ -47,7 +47,7 @@ pub use problem::ProblemModel;
 pub use record::RecordModel;
 pub use scan::{CopyLook, ScanHit, ScanLine, ScanModel};
 pub use shot::SHUTTER_MS;
-pub use status::Modes;
+pub use status::{APP_BADGES, Modes};
 pub use strip::StripModel;
 pub use system::{AppModel, SystemModel, has_list};
 pub use update::{UpdateLook, UpdateModel};
@@ -319,6 +319,9 @@ impl Rect {
 struct Ring {
     visual: ShapeVisual,
     arc: CompositionEllipseGeometry,
+    /// The whole circle under the arc, and the arc: a ring that changes its look animates them.
+    track: CompositionColorBrush,
+    ink: CompositionColorBrush,
 }
 
 struct Button {
@@ -911,6 +914,11 @@ impl Scene {
     }
 
     fn ring(&self, hex: &str, size: f32, stroke: f32) -> Result<Ring> {
+        self.ring_of((color(hex, 0.25), color(hex, 1.0)), size, stroke)
+    }
+
+    /// `(track, ink)`: the circle under the arc and the arc.
+    fn ring_of(&self, (track, ink): (Color, Color), size: f32, stroke: f32) -> Result<Ring> {
         let c = &self.comp.compositor;
         let visual = c.CreateShapeVisual()?;
         visual.SetSize(v2(size, size))?;
@@ -921,15 +929,17 @@ impl Scene {
         let track_geometry = c.CreateEllipseGeometry()?;
         track_geometry.SetCenter(center)?;
         track_geometry.SetRadius(v2(radius, radius))?;
+        let track_brush = self.comp.brush(track)?;
         let track = c.CreateSpriteShapeWithGeometry(&track_geometry)?;
-        track.SetStrokeBrush(&self.comp.brush(color(hex, 0.25))?)?;
+        track.SetStrokeBrush(&track_brush)?;
         track.SetStrokeThickness(stroke)?;
 
         let arc = c.CreateEllipseGeometry()?;
         arc.SetCenter(center)?;
         arc.SetRadius(v2(radius, radius))?;
+        let ink = self.comp.brush(ink)?;
         let arc_shape = c.CreateSpriteShapeWithGeometry(&arc)?;
-        arc_shape.SetStrokeBrush(&self.comp.brush(color(hex, 1.0))?)?;
+        arc_shape.SetStrokeBrush(&ink)?;
         arc_shape.SetStrokeThickness(stroke)?;
         arc_shape.SetStrokeStartCap(CompositionStrokeCap::Round)?;
         arc_shape.SetStrokeEndCap(CompositionStrokeCap::Round)?;
@@ -939,7 +949,12 @@ impl Scene {
         let shapes = visual.Shapes()?;
         shapes.Append(&track)?;
         shapes.Append(&arc_shape)?;
-        Ok(Ring { visual, arc })
+        Ok(Ring {
+            visual,
+            arc,
+            track: track_brush,
+            ink,
+        })
     }
 
     #[allow(clippy::too_many_arguments)]

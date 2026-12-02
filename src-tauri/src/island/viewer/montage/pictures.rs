@@ -5,8 +5,9 @@
 use super::super::super::window::WM_STRIP;
 use crate::fault::Failed;
 use crate::gpu::Card;
+use crate::mf::Session;
 use crate::montage::{
-    adapters::{Session, reader},
+    adapters::reader,
     strip::{Peaks, thumb_times},
 };
 use std::path::{Path, PathBuf};

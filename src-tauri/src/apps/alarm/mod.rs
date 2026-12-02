@@ -407,7 +407,9 @@ impl Applet for Alarm {
             | Event::Press(_)
             | Event::Key(_)
             | Event::Clock
-            | Event::Edited { .. } => Vec::new(),
+            | Event::Edited { .. }
+            | Event::Hotkey(_)
+            | Event::Replay(_) => Vec::new(),
         }
     }
 
@@ -420,6 +422,7 @@ impl Applet for Alarm {
         };
         Some(Live {
             badge: cx.values.toggle("badge").then_some(Icon::Siren),
+            dim: false,
             ribbons: vec![Ribbon {
                 tag: 0,
                 symbol,

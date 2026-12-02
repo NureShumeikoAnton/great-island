@@ -1,12 +1,15 @@
 //! What the pre-start panel needs from Windows about microphones: the list of the plugged-in
 //! ones, and a [`Meter`] that listens to one for the panel's bars.
 
-use super::sound::{
-    Heard, Opened, WAIT_MS, default_device, device_id, drain, enumerator, plugged, start,
-};
 use crate::{
+    capture::{
+        adapters::sound::{
+            Heard, Opened, WAIT_MS, default_device, device_id, drain, enumerator, plugged, start,
+        },
+        sound::Input,
+    },
     fault::Failed,
-    record::{meter::BARS, panel::Microphone, sound::Input},
+    record::{meter::BARS, panel::Microphone},
 };
 use std::{
     sync::{

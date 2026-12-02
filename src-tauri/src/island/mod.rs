@@ -20,6 +20,8 @@
 
 mod app_field;
 mod app_news;
+mod app_row;
+mod app_steps;
 mod app_swipe;
 mod app_time;
 mod apps;
@@ -45,12 +47,14 @@ mod open;
 mod overlay;
 mod paragraph;
 mod player;
+mod power;
 mod problem;
 mod record;
 mod record_panel;
 mod region;
 mod reminders;
 mod render;
+mod replay;
 mod scan;
 mod scanner;
 mod screenshot;
@@ -109,7 +113,7 @@ use view::Scene;
 use watch::Watch;
 use window::{
     WM_APPS, WM_CONTROLS, WM_DEMO, WM_DEVICES, WM_DOWNLOAD, WM_EXPLORER, WM_FAULT, WM_MEDIA,
-    WM_OPEN_SETTINGS, WM_OPENED, WM_RECORD, WM_SAVE, WM_SCAN, WM_UPDATE,
+    WM_OPEN_SETTINGS, WM_OPENED, WM_RECORD, WM_REPLAY, WM_SAVE, WM_SCAN, WM_UPDATE,
 };
 use windows::{
     Win32::{
@@ -453,6 +457,9 @@ struct App {
     shots: Shots,
     watch: Watch,
     recording: Recording,
+    /// The video on the card: a finished recording or a replay's clip (`capture.rs`).
+    clip: Option<capture::Clip>,
+    replay: replay::Replay,
     record_panel: RecordPanel,
     select: Select,
     scan: Scan,
@@ -461,6 +468,7 @@ struct App {
     updates: Updates,
     dialogs: Dialogs,
     notify: Notify,
+    power: power::Power,
     downloads: Downloads,
     devices: Devices,
     opened: Opened,
@@ -571,6 +579,8 @@ impl App {
             shots: Shots::default(),
             watch: Watch::default(),
             recording: Recording::new(record_since),
+            clip: None,
+            replay: replay::Replay::default(),
             record_panel: RecordPanel::default(),
             select: Select::default(),
             scan: Scan::default(),
@@ -579,6 +589,7 @@ impl App {
             updates: Updates::new(),
             dialogs: Dialogs::default(),
             notify: Notify::default(),
+            power: power::Power::default(),
             downloads: Downloads::default(),
             devices: Devices::default(),
             opened: Opened::default(),
@@ -605,6 +616,8 @@ impl App {
     fn start(&mut self) {
         self.set_timer(timers::TICK, TICK_MS);
         self.read_region();
+        // Before the apps: the replay they may start waits through Energy saver.
+        self.start_power();
         self.sync_apps();
         self.relayout();
         self.sync_visibility();
@@ -637,7 +650,9 @@ impl App {
         self.save();
         self.flush_shots();
         self.finish_recording();
+        self.finish_replay();
         self.stop_notify();
+        self.stop_power();
         self.stop_downloads();
         self.stop_devices();
         self.close_settings();
@@ -682,6 +697,7 @@ impl App {
             WM_MEDIA => self.on_media(),
             WM_CONTROLS => self.on_controls(),
             WM_RECORD => self.on_record_events(),
+            WM_REPLAY => self.on_replay_events(),
             WM_SAVE => self.on_video_save(),
             WM_UPDATE => self.on_update_message(),
             WM_DOWNLOAD => self.on_downloads(),
@@ -704,11 +720,7 @@ impl App {
             crate::update::COMMAND_MESSAGE => self.on_update_command(wparam.0),
             WM_FAULT => self.on_faults(),
             WM_POWERBROADCAST => {
-                self.on_power();
-                // PBT_APMRESUMEAUTOMATIC: back from sleep, with or without a user.
-                if wparam.0 == 0x12 {
-                    self.on_clock_changed();
-                }
+                self.on_power(wparam.0);
                 return Some(LRESULT(1));
             }
             WM_TIMECHANGE => self.on_clock_changed(),
@@ -795,6 +807,7 @@ impl App {
         self.tick_updates();
         self.sync_record_time();
         self.tick_visibility();
+        self.tick_replay();
         self.tick_reminders(dt);
 
         let now = self.now_ms();
