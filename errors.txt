@@ -39,7 +39,9 @@ replay/adapters/sound.rs — Windows' AAC encoder (Windows N/KN without the medi
 replay/adapters/store.rs — the ring's segment files in the temp folder (no space, no access; mid-run the mode stops; a segment a clip still reads is removed later)
 replay/adapters/engine.rs — free space under the reserve (now: the mode stops, the ring is emptied)
 island/replay.rs — the engine fails before it runs (REPLAY-START, the app shows it as not running until it is switched off and on) or stops by itself (REPLAY-STOPPED; a monitor or resolution change starts it again on the island's monitor, journal only)
-island/replay.rs — a save with nothing new or during a recording (REPLAY-NOTHING); the recordings folder that can't be used (REC-FOLDER, the default folder takes the clip)
+island/replay.rs — a save with nothing new or during a recording (REPLAY-NOTHING); the replays folder that can't be used (REPLAY-FOLDER, the default folder takes the clip)
+replay/adapters/front.rs — the window in front and its program (a protected process, an exe without version info, a window that won't give its title; now: the clip is named and filed as one with no program in front, nothing is said)
+replay/adapters/engine.rs — a program's or Desktop folder inside the replays folder (no rights; now: SaveFailed, REPLAY-SAVE)
 island/hotkeys.rs — an app's global key another program holds (APP-KEY, said once until it is taken)
 replay/adapters/clip.rs — writing a clip without encoding again (the sink writer refuses the encoder's own stream type, e.g. no parameter sets; now: SaveFailed, the mode goes on)
 

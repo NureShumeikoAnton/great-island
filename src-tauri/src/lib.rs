@@ -32,6 +32,7 @@ pub mod montage;
 pub mod notify;
 mod persist;
 mod platform;
+pub mod program;
 /// Public for `examples/play_probe.rs`: plays a real file through Media Engine.
 pub mod play;
 mod record;

@@ -5,6 +5,29 @@ New entries go at the top under "Unreleased" and move under a version number whe
 
 ## Unreleased
 
+## 0.10.3 — 2026-12-07
+
+### Added
+
+- Instant replay: a clips folder of its own, Windows' "Captures" by default.
+- Instant replay: a clip from a fullscreen program is named after it and goes to a folder with its name (the "Folders by app" setting).
+
+### Changed
+
+- Screenshot, recording and clip names use "_" instead of spaces.
+- Notices show one at a time: the next appears when the previous has ended, and its sound plays as it appears.
+- An answer to your action, a reminder, an alarm, an air raid alert and a problem cut in on an ordinary notice, and the cut one no longer comes back.
+- A screenshot or recording card can be swiped left, right or up: it follows the finger and flies off only after a long swipe.
+- A problem can be swiped away.
+- Row of apps: a swipe that starts on a tile is now read, a click still opens the app.
+- The row of apps' bar is white and travels the middle 80% of the width.
+
+### Fixed
+
+- Notice sounds no longer play over each other.
+- An assigned key no longer shows a conflict with itself, and a match with another key of the island or an app is always shown.
+- Screen recording and instant replay no longer lose frames: the video runs at exactly 30 or 60 frames a second, at even intervals.
+
 ## 0.10.2 — 2026-12-02
 
 ### Added

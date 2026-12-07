@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { api, PRINT_SCREEN, type Hotkey, type KeyCheck } from "../api";
+import { useSettings } from "./state";
 import { Mini } from "./ui";
 
 const MODIFIERS = ["ControlLeft", "ControlRight", "ShiftLeft", "ShiftRight", "AltLeft", "AltRight", "MetaLeft", "MetaRight"];
@@ -36,20 +37,52 @@ interface Props {
   value: Hotkey | null;
   onChange: (key: Hotkey | null) => void;
   printScreen: boolean;
-  /** The app's other keys: the same combination can't be taken twice. */
-  others: { key: Hotkey | null; is: "record" | "shot" | "area" | "scan" }[];
+  /** Which key this is: "shot", "area", "record", "scan" or "<app>/<field>". */
+  owner: string;
 }
 
-const TAKEN_BY = {
-  record: "hotkey.same_as_record",
-  shot: "hotkey.same_as_shot",
-  area: "hotkey.same_as_area",
-  scan: "hotkey.same_as_scan",
-} as const;
+/** A key set somewhere in the settings, and what says it is taken by it. */
+interface Held {
+  owner: string;
+  key: Hotkey | null;
+  taken: string;
+}
+
+/** Every key of the island and of its apps, as this window holds them now (not yet written
+ *  ones too): the same combination can't be given to two of them. */
+function useHeld(): Held[] {
+  const { t } = useTranslation();
+  const { settings, apps, appValue } = useSettings();
+  const own: Held[] = [
+    { owner: "shot", key: settings.screenshotKey, taken: t("hotkey.same_as_shot") },
+    { owner: "area", key: settings.areaKey, taken: t("hotkey.same_as_area") },
+    { owner: "record", key: settings.recordKey, taken: t("hotkey.same_as_record") },
+    { owner: "scan", key: settings.scanKey, taken: t("hotkey.same_as_scan") },
+  ];
+  const ofApps = apps.flatMap((app) =>
+    app.fields
+      .filter((field) => field.kind === "hotkey")
+      .map((field) => {
+        const value = appValue(app, field.key);
+        return {
+          owner: `${app.id}/${field.key}`,
+          key: isHotkey(value) ? value : null,
+          taken: t("hotkey.same_as_app", { app: app.title }),
+        };
+      }),
+  );
+  return [...own, ...ofApps];
+}
+
+export const isHotkey = (value: unknown): value is Hotkey =>
+  typeof value === "object" && value !== null && typeof (value as Hotkey).code === "string";
 
 /** A row of a settings group: the key, and the buttons to change it. */
-export function HotkeyField({ label, sub, value, onChange, printScreen, others }: Props) {
+export function HotkeyField({ label, sub, value, onChange, printScreen, owner }: Props) {
   const { t } = useTranslation();
+  const others = useHeld().filter((held) => held.owner !== owner);
+  // A file written before keys were checked against each other can hold the same key twice.
+  const clash = others.find((other) => same(value, other.key));
   const [check, setCheck] = useState<KeyCheck | null>(null);
   const [recording, setRecording] = useState(false);
   const [typed, setTyped] = useState("");
@@ -68,10 +101,10 @@ export function HotkeyField({ label, sub, value, onChange, printScreen, others }
   };
 
   const recheck = () => {
-    if (value) void api.checkHotkey(value).then(setCheck);
+    if (value) void api.checkHotkey(value, owner).then(setCheck);
     else setCheck(null);
   };
-  useEffect(recheck, [value]);
+  useEffect(recheck, [value, owner]);
 
   useEffect(() => {
     if (!recording) return;
@@ -95,11 +128,11 @@ export function HotkeyField({ label, sub, value, onChange, printScreen, others }
       const key: Hotkey = { code: e.code, ctrl: e.ctrlKey, alt: e.altKey, shift: e.shiftKey, win: e.metaKey };
       const taken = others.find((other) => same(key, other.key));
       if (taken) {
-        setError(t(TAKEN_BY[taken.is]));
+        setError(taken.taken);
         setTyped("");
         return;
       }
-      void api.checkHotkey(key).then((result) => {
+      void api.checkHotkey(key, owner).then((result) => {
         if (result.problem) {
           setError(problemText(result.problem, result.label));
           setTyped("");
@@ -118,7 +151,7 @@ export function HotkeyField({ label, sub, value, onChange, printScreen, others }
       window.removeEventListener("keyup", onKey, true);
       window.removeEventListener("blur", stop);
     };
-  }, [recording, onChange, others, t]);
+  }, [recording, onChange, others, owner, t]);
 
   const release = async () => {
     const done = await api.releasePrintScreen();
@@ -153,7 +186,10 @@ export function HotkeyField({ label, sub, value, onChange, printScreen, others }
       </div>
       {recording && <span className="note">{t("hotkey.recording_hint")}</span>}
       {error && <span className="note warn">{error}</span>}
-      {!recording && check?.problem && <span className="note warn">{problemText(check.problem, check.label)}</span>}
+      {!recording && clash && <span className="note warn">{clash.taken}</span>}
+      {!recording && !clash && check?.problem && (
+        <span className="note warn">{problemText(check.problem, check.label)}</span>
+      )}
       {!recording && printScreen && check?.snipping && (
         <span className="note warn">
           {t("hotkey.snipping")}{" "}

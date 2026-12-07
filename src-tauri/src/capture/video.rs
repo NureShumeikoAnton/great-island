@@ -211,14 +211,21 @@ impl Clock {
 }
 
 /// When a frame goes to the encoder. Frames arrive only when the screen changes.
-/// They are written at most `fps` times a second; one that came too early waits for
-/// its slot (so the last state is never lost). On a still screen the last frame is
+/// They are written at most `fps` times a second, in slots on a grid; one that came too early
+/// waits for its slot (so the last state is never lost). On a still screen the last frame is
 /// repeated once a second: players can seek through still parts.
+///
+/// A frame is stamped with its slot, not with when it was written: the thread wakes a little
+/// after the slot, and the real time would make the gaps between frames uneven. The grid holds
+/// for the same reason: counting the next slot from the write would lose a frame every second
+/// or two.
 #[derive(Clone, Copy, Debug)]
 pub struct Pacer {
     interval: u64,
     max_gap: u64,
     last: Option<u64>,
+    /// None: no grid, the next frame starts one.
+    next: Option<u64>,
     waiting: bool,
 }
 
@@ -228,32 +235,51 @@ impl Pacer {
             interval: second / u64::from(fps.max(1)),
             max_gap: second,
             last: None,
+            next: None,
             waiting: false,
         }
     }
 
     pub fn arrived(&mut self, now: u64) -> bool {
-        match self.last {
-            Some(last) if now < last + self.interval => {
-                self.waiting = true;
-                false
-            }
-            _ => true,
+        if self.next.is_some_and(|next| now < next) {
+            self.waiting = true;
+            return false;
         }
+        true
     }
 
     pub fn due(&self) -> Option<u64> {
         let last = self.last?;
         Some(if self.waiting {
-            last + self.interval
+            self.next.unwrap_or(last)
         } else {
             last + self.max_gap
         })
     }
 
-    pub fn wrote(&mut self, now: u64) {
+    /// A frame waits for its slot, which is less than a frame away.
+    pub fn waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// The frame written `now` and its stamp, the slot.
+    pub fn wrote(&mut self, now: u64) -> u64 {
+        // Out of its slot (after a still screen, or a frame forced early): the grid starts
+        // again from this frame.
+        let slot = match self.next {
+            Some(next) if (next..next + self.interval).contains(&now) => next,
+            _ => now,
+        };
+        self.next = Some(slot + self.interval);
         self.last = Some(now);
         self.waiting = false;
+        slot
+    }
+
+    /// After a pause the grid starts again: a slot from before it would stamp the next frame
+    /// into the pause, earlier than the frame before it.
+    pub fn resumed(&mut self) {
+        self.next = None;
     }
 
     pub fn hurry(&mut self) {
@@ -494,6 +520,45 @@ mod tests {
         pacer.wrote(100);
         assert!(pacer.arrived(250));
         pacer.wrote(250);
+    }
+
+    #[test]
+    fn a_late_frame_is_stamped_with_its_slot() {
+        let mut pacer = Pacer::new(30, 3000);
+        assert_eq!(pacer.wrote(0), 0);
+        assert_eq!(pacer.wrote(130), 100, "woke 30 late");
+        assert_eq!(pacer.wrote(205), 200);
+        assert_eq!(pacer.wrote(450), 450, "a still screen in between: a new grid");
+    }
+
+    #[test]
+    fn after_a_pause_the_stamps_go_on_from_the_resume() {
+        // Paused from 105 to 255: the slot 200 would be 50 of recorded time, before the frame
+        // written at 100.
+        let mut clock = Clock::start(0);
+        let mut pacer = Pacer::new(30, 3000);
+        pacer.wrote(0);
+        let before = clock.elapsed(pacer.wrote(100));
+        clock.pause(105);
+        clock.resume(255);
+        pacer.resumed();
+        assert!(pacer.arrived(260));
+        let after = clock.elapsed(pacer.wrote(260));
+        assert!(after > before, "{after} after {before}");
+    }
+
+    #[test]
+    fn a_late_write_keeps_the_rate() {
+        // Frames come more often than the rate and out of step with it: 50 Hz for 30 fps.
+        let mut pacer = Pacer::new(30, 3000);
+        let mut written = 0;
+        for now in (0..3000).step_by(60) {
+            if pacer.arrived(now) {
+                pacer.wrote(now);
+                written += 1;
+            }
+        }
+        assert_eq!(written, 30);
     }
 
     #[test]

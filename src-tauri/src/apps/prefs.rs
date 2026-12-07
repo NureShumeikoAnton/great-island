@@ -4,7 +4,7 @@
 //! its default.
 
 use super::Kind;
-use crate::hotkey::Hotkey;
+use crate::{capture::Place, hotkey::Hotkey};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -83,6 +83,10 @@ pub enum FieldKind {
     /// A global key, unset by default. The island takes it from Windows like any key of its
     /// settings (`island/hotkeys.rs`).
     Hotkey,
+    /// A folder the user picks; empty — where Windows keeps that kind of file.
+    Folder {
+        place: Place,
+    },
 }
 
 /// An app's settings as it reads them: every declared field has a value that fits it.
@@ -140,6 +144,8 @@ impl Values {
                             v.clone()
                         }
                         (FieldKind::Hotkey, _) => Value::Null,
+                        (FieldKind::Folder { .. }, Some(v @ Value::String(_))) => v.clone(),
+                        (FieldKind::Folder { .. }, _) => Value::String(String::new()),
                     };
                     (field.key, value)
                 })
@@ -156,6 +162,11 @@ impl Values {
     }
 
     pub fn text(&self, key: &str) -> &str {
+        self.choice(key)
+    }
+
+    /// Empty — the field's default place.
+    pub fn folder(&self, key: &str) -> &str {
         self.choice(key)
     }
 
@@ -216,6 +227,12 @@ mod tests {
                 },
             ),
             field("key", FieldKind::Hotkey),
+            field(
+                "dir",
+                FieldKind::Folder {
+                    place: Place::Replays,
+                },
+            ),
             field("place", FieldKind::Lookup),
             field("cities", FieldKind::Lookups { max: 3 }),
             field(
@@ -257,6 +274,7 @@ mod tests {
         assert_eq!(v.hotkey("key"), None);
         assert_eq!(v.text("place"), "");
         assert!(v.lookups("cities").is_empty());
+        assert_eq!(v.folder("dir"), "");
     }
 
     #[test]
@@ -274,8 +292,9 @@ mod tests {
 
     #[test]
     fn stored_values_that_fit_are_taken() {
-        let p = prefs(json!({ "sound": false, "units": "f", "city": "Kyiv", "place": "31" }));
+        let p = prefs(json!({ "sound": false, "units": "f", "city": "Kyiv", "place": "31", "dir": "D:/Clips" }));
         let v = Values::resolve(&fields(), Some(&p));
+        assert_eq!(v.folder("dir"), "D:/Clips");
         assert!(!v.toggle("sound"));
         assert_eq!(v.choice("units"), "f");
         assert_eq!(v.text("city"), "Kyiv");
@@ -284,8 +303,9 @@ mod tests {
 
     #[test]
     fn a_value_that_doesn_t_fit_is_its_default_alone() {
-        let p = prefs(json!({ "sound": "yes", "units": "kelvin", "city": "Kyiv", "key": 5 }));
+        let p = prefs(json!({ "sound": "yes", "units": "kelvin", "city": "Kyiv", "key": 5, "dir": 3 }));
         let v = Values::resolve(&fields(), Some(&p));
+        assert_eq!(v.folder("dir"), "");
         assert!(v.toggle("sound"));
         assert_eq!(v.choice("units"), "c");
         assert_eq!(v.text("city"), "Kyiv");

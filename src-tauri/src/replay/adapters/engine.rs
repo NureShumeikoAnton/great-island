@@ -17,8 +17,8 @@ use crate::{
         Image, Source,
         adapters::{
             encode::open_encoder,
-            feed::{Disk, Feed, Timeline, wait},
-            free_name,
+            feed::{Disk, Feed, Timeline, Waiter},
+            free_stamped,
             scale::Scaler,
             sound::{Heard, Listening, Note},
         },
@@ -308,8 +308,9 @@ impl Replay {
         let mut clock = Clock::start(0);
         let mut pacer = Pacer::new(self.plan.fps, SECOND);
         let mut disk = Disk::new(self.store.dir().to_path_buf());
+        let waiter = Waiter::open();
         loop {
-            let msg = match rx.recv_timeout(wait(&pacer, clock.is_paused(), mix_due, time.now())) {
+            let msg = match waiter.next(rx, &pacer, clock.is_paused(), mix_due, time.now()) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -321,7 +322,7 @@ impl Replay {
                         return Err(Failed::new(Cause::DisplayChanged));
                     }
                     if self.feed.has_frame() && !clock.is_paused() && pacer.arrived(t) {
-                        self.put(&mut pacer, t, clock.elapsed(t), stats)?;
+                        self.put(&mut pacer, t, &clock, stats)?;
                     }
                 }
                 Some(Msg::Heard(Heard::Packet { input, at, samples })) => {
@@ -337,6 +338,7 @@ impl Replay {
                     self.track.resume(frames_in(t));
                     // What comes after a pause starts a keyframe: the ring may start there.
                     self.force_key = true;
+                    pacer.resumed();
                     pacer.hurry();
                 }
                 Some(Msg::Mute(true)) => self.track.mute(frames_in(t)),
@@ -380,7 +382,7 @@ impl Replay {
                         && !clock.is_paused()
                         && pacer.due().is_some_and(|due| t >= due)
                     {
-                        self.put(&mut pacer, t, clock.elapsed(t), stats)?;
+                        self.put(&mut pacer, t, &clock, stats)?;
                     }
                 }
             }
@@ -422,15 +424,15 @@ impl Replay {
         &mut self,
         pacer: &mut Pacer,
         t: u64,
-        at: u64,
+        clock: &Clock,
         stats: &Stats,
     ) -> std::result::Result<(), Failed> {
         let frame = match &mut self.scaler {
             Some(scaler) => scaler.scale(self.feed.latest())?,
             None => self.feed.latest(),
         };
+        let at = clock.elapsed(pacer.wrote(t));
         let taken = self.video.put(frame, at, self.force_key)?;
-        pacer.wrote(t);
         if taken {
             self.force_key = false;
             stats.frames.fetch_add(1, Ordering::Relaxed);
@@ -492,7 +494,7 @@ impl Replay {
                 let result = std::fs::create_dir_all(&pending.dir)
                     .map_err(Failed::from)
                     .and_then(|()| {
-                        let path = free_name(&pending.dir, &pending.stem, "mp4");
+                        let path = free_stamped(&pending.dir, &pending.stem, "mp4");
                         let written = Session::start()
                             .and_then(|_media| clip::write(&path, &cut, &video_type, &audio_type, &ring));
                         match written {

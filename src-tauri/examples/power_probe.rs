@@ -50,7 +50,7 @@ fn main() {
     let leader = usage::leader(&top).map(|s| s.exe.clone());
     for share in &top {
         let name =
-            processes::app_name(&share.exe).unwrap_or_else(|| processes::file_stem(&share.exe));
+            great_island_lib::program::description(&share.exe).unwrap_or_else(|| processes::file_stem(&share.exe));
         let mark = if Some(&share.exe) == leader.as_ref() {
             " (leader)"
         } else {

@@ -7,17 +7,11 @@
 use std::path::Path;
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HWND, LPARAM},
+        Foundation::{HWND, LPARAM},
         Storage::EnhancedStorage::PKEY_AppUserModel_ID,
-        System::{
-            Com::{
-                CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree,
-                StructuredStorage::{PropVariantClear, PropVariantToStringAlloc},
-            },
-            Threading::{
-                OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
-                QueryFullProcessImageNameW,
-            },
+        System::Com::{
+            CLSCTX_LOCAL_SERVER, CoCreateInstance, CoTaskMemFree,
+            StructuredStorage::{PropVariantClear, PropVariantToStringAlloc},
         },
         UI::{
             Shell::{
@@ -30,7 +24,7 @@ use windows::{
             },
         },
     },
-    core::{BOOL, HSTRING, PWSTR},
+    core::{BOOL, HSTRING},
 };
 
 #[derive(Debug, Default, PartialEq)]
@@ -182,28 +176,11 @@ pub fn exe_path(app_id: &str) -> Option<String> {
             w.app_id.as_deref() == Some(app_id)
                 || w.exe.as_deref().is_some_and(|e| app.matches_exe(e))
         })
-        .and_then(|w| process_path(w.pid))
+        .and_then(|w| crate::program::path(w.pid))
 }
 
 pub fn process_exe(pid: u32) -> Option<String> {
-    process_path(pid).map(|path| file_name(&path.to_lowercase()))
-}
-
-fn process_path(pid: u32) -> Option<String> {
-    unsafe {
-        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
-        let mut buffer = [0u16; 1024];
-        let mut len = buffer.len() as u32;
-        let ok = QueryFullProcessImageNameW(
-            process,
-            PROCESS_NAME_WIN32,
-            PWSTR(buffer.as_mut_ptr()),
-            &mut len,
-        );
-        let _ = CloseHandle(process);
-        ok.ok()?;
-        Some(String::from_utf16_lossy(&buffer[..len as usize]))
-    }
+    crate::program::path(pid).map(|path| file_name(&path.to_lowercase()))
 }
 
 fn file_name(path: &str) -> String {

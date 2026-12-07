@@ -255,10 +255,10 @@ mod tests {
             second: 7,
         };
         crate::lang::with(crate::lang::Lang::Ru, || {
-            assert_eq!(file_stem(&stamp), "Снимок экрана 2026-11-01 090507");
+            assert_eq!(file_stem(&stamp), "Снимок_экрана_2026-11-01_090507");
         });
         crate::lang::with(crate::lang::Lang::En, || {
-            assert_eq!(file_stem(&stamp), "Screenshot 2026-11-01 090507");
+            assert_eq!(file_stem(&stamp), "Screenshot_2026-11-01_090507");
         });
     }
 

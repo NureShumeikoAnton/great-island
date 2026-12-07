@@ -27,7 +27,9 @@ const GLIDE: Motion = Motion::curve(220, 0.22, 1.0, 0.36, 1.0);
 const BAR: f32 = 3.0;
 /// Under the labels, in the row's bottom padding.
 const BAR_BOTTOM: f32 = 5.0;
-const BAR_COLOR: (&str, f32) = ("#FFFFFF", 0.35);
+const BAR_COLOR: (&str, f32) = ("#FFFFFF", 1.0);
+/// The share of the row's width the bar travels, centred.
+const BAR_TRACK: f32 = 0.8;
 /// The bar stays this long after the row opens or stops moving, then fades.
 const BAR_STAYS_MS: u32 = 1500;
 const BAR_FADE: Motion = Motion::linear(300);
@@ -116,7 +118,7 @@ impl Scene {
         let end = PAD + places.len() as f32 * (TILE_COLUMN + TILE_GAP) - TILE_GAP + PAD;
         let most = (end - content.width).max(0.0);
         let bar = if most > 0.0 {
-            let w = (content.width - 2.0 * PAD) * content.width / end;
+            let w = content.width * BAR_TRACK * content.width / end;
             let rect = Rect {
                 x: 0.0,
                 y: content.height - BAR_BOTTOM - BAR,
@@ -175,8 +177,8 @@ impl Scene {
             row.strip.SetOffset(v3(-at, 0.0))?;
         }
         if let Some((bar, w)) = &row.bar {
-            let inner = content.width - 2.0 * PAD;
-            let x = PAD + (inner - w) * at / row.most;
+            let track = content.width * BAR_TRACK;
+            let x = (content.width - track) / 2.0 + (track - w) * at / row.most;
             let y = content.height - BAR_BOTTOM - BAR;
             if glide {
                 self.comp.animate_vector3(bar, "Offset", v3(x, y), GLIDE)?;

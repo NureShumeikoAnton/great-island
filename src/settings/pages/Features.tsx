@@ -1,9 +1,10 @@
 import { useTranslation } from "react-i18next";
-import { api, type Fullscreen, type ViewerBar } from "../../api";
+import { type Fullscreen, type ViewerBar } from "../../api";
+import { FolderRow } from "../FolderRow";
 import { HotkeyField } from "../HotkeyField";
 import { useNav } from "../Navigator";
 import { useSettings } from "../state";
-import { Group, Mini, NumberRow, RadioRow, Row, Segmented, ToggleRow } from "../ui";
+import { Group, NumberRow, RadioRow, Row, Segmented, ToggleRow } from "../ui";
 
 export function IslandPage() {
   const { t } = useTranslation();
@@ -202,37 +203,26 @@ export function ShotsPage() {
           value={settings.screenshotKey}
           onChange={(screenshotKey) => update({ screenshotKey })}
           printScreen
-          others={[
-            { key: settings.areaKey, is: "area" },
-            { key: settings.recordKey, is: "record" },
-            { key: settings.scanKey, is: "scan" },
-          ]}
+          owner="shot"
         />
         <HotkeyField
           label={t("shots.area_key")}
           value={settings.areaKey}
           onChange={(areaKey) => update({ areaKey })}
           printScreen
-          others={[
-            { key: settings.screenshotKey, is: "shot" },
-            { key: settings.recordKey, is: "record" },
-            { key: settings.scanKey, is: "scan" },
-          ]}
+          owner="area"
         />
         <HotkeyField
           label={t("shots.scan_key")}
           value={settings.scanKey}
           onChange={(scanKey) => update({ scanKey })}
           printScreen
-          others={[
-            { key: settings.screenshotKey, is: "shot" },
-            { key: settings.areaKey, is: "area" },
-            { key: settings.recordKey, is: "record" },
-          ]}
+          owner="scan"
         />
       </Group>
       <Group plain>
         <FolderRow
+          place="screenshots"
           path={settings.screenshotDir}
           fallback={defaultShots}
           onChange={(screenshotDir) => update({ screenshotDir })}
@@ -258,16 +248,12 @@ export function RecordPage() {
           value={settings.recordKey}
           onChange={(recordKey) => update({ recordKey })}
           printScreen={false}
-          others={[
-            { key: settings.screenshotKey, is: "shot" },
-            { key: settings.areaKey, is: "area" },
-            { key: settings.scanKey, is: "scan" },
-          ]}
+          owner="record"
         />
       </Group>
       <Group plain>
         <FolderRow
-          recordings
+          place="recordings"
           path={settings.recordingsDir}
           fallback={defaultRecordings}
           onChange={(recordingsDir) => update({ recordingsDir })}
@@ -279,32 +265,5 @@ export function RecordPage() {
         />
       </Group>
     </>
-  );
-}
-
-/** `path` empty = the default folder, `fallback`. */
-function FolderRow({
-  path,
-  fallback,
-  recordings = false,
-  onChange,
-}: {
-  path: string;
-  fallback: string;
-  recordings?: boolean;
-  onChange: (path: string) => void;
-}) {
-  const { t } = useTranslation();
-  return (
-    <Row
-      label={t("folder.title")}
-      sub={<span title={path || fallback}>{path || t("folder.default_path", { path: fallback })}</span>}
-      className="folder"
-    >
-      <Mini onClick={() => void api.pickFolder(path, recordings).then((dir) => dir && onChange(dir))}>
-        {t("folder.choose")}
-      </Mini>
-      {path && <Mini onClick={() => onChange("")}>{t("folder.reset")}</Mini>}
-    </Row>
   );
 }

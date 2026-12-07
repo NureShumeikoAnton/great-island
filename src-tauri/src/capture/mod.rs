@@ -74,6 +74,15 @@ impl Source {
     }
 }
 
+/// Whose folder a setting is: an empty one means where Windows keeps that kind of file.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Place {
+    Screenshots,
+    Recordings,
+    Replays,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stamp {
     pub year: u16,
@@ -85,10 +94,12 @@ pub struct Stamp {
 }
 
 impl Stamp {
-    /// File name without extension, like Windows' own shots: "<prefix> 2026-11-11 201530".
+    /// File name without extension: "<prefix>_2026-11-11_201530", the prefix's spaces as
+    /// underscores too.
     pub fn named(&self, prefix: &str) -> String {
+        let prefix = prefix.split_whitespace().collect::<Vec<_>>().join("_");
         format!(
-            "{prefix} {:04}-{:02}-{:02} {:02}{:02}{:02}",
+            "{prefix}_{:04}-{:02}-{:02}_{:02}{:02}{:02}",
             self.year, self.month, self.day, self.hour, self.minute, self.second
         )
     }
@@ -176,7 +187,8 @@ mod tests {
             minute: 5,
             second: 7,
         };
-        assert_eq!(stamp.named("Shot"), "Shot 2026-11-01 090507");
+        assert_eq!(stamp.named("Shot"), "Shot_2026-11-01_090507");
+        assert_eq!(stamp.named("Cyberpunk 2077"), "Cyberpunk_2077_2026-11-01_090507");
     }
 
     #[test]

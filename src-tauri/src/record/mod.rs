@@ -39,7 +39,7 @@ impl Fade {
     }
 }
 
-/// A stem like the screenshots' names: prefix, date and time ("<prefix> 2026-11-12 201530").
+/// A stem like the screenshots' names: prefix, date and time ("<prefix>_2026-11-12_201530").
 pub fn file_stem(stamp: &Stamp) -> String {
     stamp.named(&tr!("file.recording"))
 }
@@ -70,10 +70,10 @@ mod tests {
             second: 7,
         };
         crate::lang::with(crate::lang::Lang::Ru, || {
-            assert_eq!(file_stem(&stamp), "Запись экрана 2026-11-02 090507");
+            assert_eq!(file_stem(&stamp), "Запись_экрана_2026-11-02_090507");
         });
         crate::lang::with(crate::lang::Lang::En, || {
-            assert_eq!(file_stem(&stamp), "Screen recording 2026-11-02 090507");
+            assert_eq!(file_stem(&stamp), "Screen_recording_2026-11-02_090507");
         });
     }
 

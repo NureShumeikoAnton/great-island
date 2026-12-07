@@ -36,7 +36,7 @@ use crate::{
         adapters::{
             self as system,
             sound::{Note, microphone_ready},
-            videos::{TempShelf, usable_dir},
+            videos::{TempShelf, default_dir, usable_dir},
         },
         sound::{Input, Sound},
         video::{Clock, Recipe, Take},
@@ -257,7 +257,7 @@ impl App {
         self.sync_clip();
 
         let source = self.recording.area.unwrap_or_else(|| self.capture_source());
-        let (dir, fallback) = usable_dir(&self.settings.recordings_dir);
+        let (dir, fallback) = usable_dir(&self.settings.recordings_dir, default_dir());
         let stem = file_stem(&system::now());
         // HWND can't cross threads, a number can.
         let service = self.service.0 as isize;

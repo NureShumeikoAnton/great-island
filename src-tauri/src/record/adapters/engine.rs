@@ -11,7 +11,7 @@ use crate::{
         Image, Source,
         adapters::{
             encode::open_encoder,
-            feed::{Disk, Feed, Timeline, wait},
+            feed::{Disk, Feed, Timeline, Waiter},
             scale::Scaler,
             sound::{Heard, Listening, Note},
             videos as files,
@@ -319,10 +319,10 @@ fn record(
     };
 
     // A failure past this point ends the recording but keeps what is already written.
+    let waiter = Waiter::open();
     let mut frames_loop = || -> Result<End> {
         loop {
-            let sleep = wait(out.pacer, clock.is_paused(), mix_due, time.now());
-            let msg = match rx.recv_timeout(sleep) {
+            let msg = match waiter.next(rx, out.pacer, clock.is_paused(), mix_due, time.now()) {
                 Ok(msg) => Some(msg),
                 Err(RecvTimeoutError::Timeout) => None,
                 Err(RecvTimeoutError::Disconnected) => return Ok(End::Asked),
@@ -334,7 +334,7 @@ fn record(
                     }
                     let t = time.now();
                     if feed.has_frame() && !clock.is_paused() && out.pacer.arrived(t) {
-                        out.put(feed.latest(), mixer.as_ref(), &mut dissolve, t, clock.elapsed(t))?;
+                        out.put(feed.latest(), mixer.as_ref(), &mut dissolve, t, &clock)?;
                     }
                 }
                 Some(Msg::Heard(Heard::Packet { input, at, samples })) => {
@@ -362,12 +362,13 @@ fn record(
                 Some(Msg::Resume) => {
                     let t = time.now();
                     clock.resume(t);
+                    out.pacer.resumed();
                     track.resume(frames_in(t));
                     if std::mem::take(&mut held) {
                         dissolve = Some(Fade::new(t, FADE_MS * SECOND / 1000));
                     }
                     if feed.has_frame() {
-                        out.put(feed.latest(), mixer.as_ref(), &mut dissolve, t, clock.elapsed(t))?;
+                        out.put(feed.latest(), mixer.as_ref(), &mut dissolve, t, &clock)?;
                     }
                 }
                 Some(Msg::Mute(true)) => track.mute(frames_in(time.now())),
@@ -381,7 +382,7 @@ fn record(
                         && !clock.is_paused()
                         && out.pacer.due().is_some_and(|due| t >= due)
                     {
-                        out.put(feed.latest(), mixer.as_ref(), &mut dissolve, t, clock.elapsed(t))?;
+                        out.put(feed.latest(), mixer.as_ref(), &mut dissolve, t, &clock)?;
                     }
                 }
             }
@@ -449,15 +450,15 @@ struct Out<'a> {
 }
 
 impl Out<'_> {
-    /// The live picture `latest` at `at` (recorded time), or during a dissolve its mix with
-    /// the picture from before the pause. `t` — the thread's own time.
+    /// The live picture `latest`, or during a dissolve its mix with the picture from before the
+    /// pause. `t` — the thread's own time.
     fn put(
         &mut self,
         latest: &ID3D11Texture2D,
         mixer: Option<&Mixer>,
         dissolve: &mut Option<Fade>,
         t: u64,
-        at: u64,
+        clock: &Clock,
     ) -> Result<()> {
         let old = dissolve.and_then(|fade| fade.old(t));
         let frame = match (old, mixer) {
@@ -471,8 +472,8 @@ impl Out<'_> {
             Some(scaler) => scaler.scale(frame)?,
             None => frame,
         };
-        self.encoder.write(frame, at)?;
-        self.pacer.wrote(t);
+        let slot = self.pacer.wrote(t);
+        self.encoder.write(frame, clock.elapsed(slot))?;
         if old.is_some() {
             // A still screen sends no frames: the dissolve needs every slot.
             self.pacer.hurry();

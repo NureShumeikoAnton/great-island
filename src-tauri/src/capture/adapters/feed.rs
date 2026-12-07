@@ -19,6 +19,7 @@ use crate::{
 };
 use std::{
     path::PathBuf,
+    sync::mpsc::{Receiver, RecvTimeoutError},
     time::{Duration, Instant},
 };
 use windows::{
@@ -26,10 +27,15 @@ use windows::{
         Capture::{Direct3D11CaptureFramePool, GraphicsCaptureSession},
         SizeInt32,
     },
-    Win32::Graphics::Direct3D11::{
-        D3D11_BOX, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D,
+    Win32::{
+        Foundation::{CloseHandle, HANDLE},
+        Graphics::Direct3D11::{D3D11_BOX, ID3D11Device, ID3D11DeviceContext, ID3D11Texture2D},
+        System::Threading::{
+            CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, CreateWaitableTimerExW, INFINITE,
+            SetWaitableTimer, TIMER_ALL_ACCESS, WaitForSingleObject,
+        },
     },
-    core::Result,
+    core::{PCWSTR, Result},
 };
 
 const DISK_CHECK: Duration = Duration::from_secs(2);
@@ -183,14 +189,82 @@ impl Timeline {
     }
 }
 
-/// How long the thread may sleep: until the next frame is due, the next mix or the disk check.
-pub fn wait(pacer: &Pacer, paused: bool, mix_due: u64, now: u64) -> Duration {
-    let ticks = |due: u64| Duration::from_nanos(due.saturating_sub(now) * 100);
-    let frame = match (pacer.due(), paused) {
-        (Some(due), false) => ticks(due),
-        _ => DISK_CHECK,
-    };
-    frame.min(DISK_CHECK).min(ticks(mix_due))
+/// The video thread's wait: for its next message, or until the next frame is due, the next mix
+/// or the disk check.
+///
+/// A frame waiting for its slot is waited for on a high-resolution timer, as OBS does: the
+/// ordinary wait wakes on the system timer's step (up to ~16 ms late), more than a slot at 60 fps.
+/// Such a timer is the thread's own and doesn't raise the whole system's timer rate.
+pub struct Waiter {
+    timer: Option<HANDLE>,
+}
+
+impl Waiter {
+    pub fn open() -> Self {
+        // SAFETY: a timer of our own, closed on drop. High resolution exists since Windows 10
+        // 1803, older than screen capture; without it the wait is the ordinary one.
+        let timer = unsafe {
+            CreateWaitableTimerExW(
+                None,
+                PCWSTR::null(),
+                CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                TIMER_ALL_ACCESS.0,
+            )
+        };
+        Self { timer: timer.ok() }
+    }
+
+    /// `Timeout`: something may be due.
+    pub fn next<T>(
+        &self,
+        rx: &Receiver<T>,
+        pacer: &Pacer,
+        paused: bool,
+        mix_due: u64,
+        now: u64,
+    ) -> std::result::Result<T, RecvTimeoutError> {
+        let ticks = |due: u64| Duration::from_nanos(due.saturating_sub(now) * 100);
+        let other = DISK_CHECK.min(ticks(mix_due));
+        match pacer.due().filter(|_| !paused) {
+            // Less than a frame away: the messages meanwhile wait as long.
+            Some(due) if pacer.waiting() && ticks(due) <= other => {
+                self.sleep(ticks(due));
+                Err(RecvTimeoutError::Timeout)
+            }
+            Some(due) => rx.recv_timeout(ticks(due).min(other)),
+            None => rx.recv_timeout(other),
+        }
+    }
+
+    fn sleep(&self, time: Duration) {
+        if time.is_zero() {
+            return;
+        }
+        let Some(timer) = self.timer else {
+            return std::thread::sleep(time);
+        };
+        // Negative: relative to now, in 100 ns.
+        let due = -((time.as_nanos() / 100) as i64);
+        // SAFETY: the timer is alive while `self` is.
+        unsafe {
+            if SetWaitableTimer(timer, &due, 0, None, None, false).is_ok() {
+                WaitForSingleObject(timer, INFINITE);
+            } else {
+                std::thread::sleep(time);
+            }
+        }
+    }
+}
+
+impl Drop for Waiter {
+    fn drop(&mut self) {
+        if let Some(timer) = self.timer {
+            // SAFETY: ours, closed once.
+            unsafe {
+                let _ = CloseHandle(timer);
+            }
+        }
+    }
 }
 
 /// The free space where the video goes, looked at every couple of seconds.

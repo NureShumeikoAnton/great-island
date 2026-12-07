@@ -5,8 +5,9 @@
 
 import { useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { api, type AppView, type Choice, type FieldView, type Hotkey } from "../../api";
-import { HotkeyField } from "../HotkeyField";
+import { api, type AppView, type Choice, type FieldView } from "../../api";
+import { FolderRow } from "../FolderRow";
+import { HotkeyField, isHotkey } from "../HotkeyField";
 import { Glyph, Tile, type GlyphName } from "../icons";
 import { useNav } from "../Navigator";
 import { useSettings } from "../state";
@@ -19,9 +20,6 @@ const ICONS: Record<AppView["icon"], { glyph: GlyphName; color: string }> = {
   clock: { glyph: "clock", color: "var(--c-indigo)" },
   replay: { glyph: "replay", color: "var(--c-pink)" },
 };
-
-const isHotkey = (value: unknown): value is Hotkey =>
-  typeof value === "object" && value !== null && typeof (value as Hotkey).code === "string";
 
 /** A choice of this many options or fewer fits a row as a segmented control. */
 const SEGMENTS = 3;
@@ -202,7 +200,7 @@ export function TermsPage({ id }: { id: string }) {
 function FieldRow({ app, field }: { app: AppView; field: FieldView }) {
   const { t } = useTranslation();
   const { go } = useNav();
-  const { settings, appValue, setAppValue } = useSettings();
+  const { appValue, setAppValue } = useSettings();
   const value = appValue(app, field.key);
   const [shown, setShown] = useState<Choice | null>(null);
   useEffect(() => {
@@ -278,12 +276,16 @@ function FieldRow({ app, field }: { app: AppView; field: FieldView }) {
           value={isHotkey(value) ? value : null}
           onChange={(key) => setAppValue(app.id, field.key, key)}
           printScreen={false}
-          others={[
-            { key: settings.screenshotKey, is: "shot" },
-            { key: settings.areaKey, is: "area" },
-            { key: settings.recordKey, is: "record" },
-            { key: settings.scanKey, is: "scan" },
-          ]}
+          owner={`${app.id}/${field.key}`}
+        />
+      );
+    case "folder":
+      return (
+        <FolderRow
+          path={typeof value === "string" ? value : ""}
+          fallback={field.fallback}
+          place={field.place ?? "replays"}
+          onChange={(dir) => setAppValue(app.id, field.key, dir)}
         />
       );
     // Drawn with the first app that declares one.

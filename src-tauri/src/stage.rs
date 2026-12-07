@@ -6,6 +6,12 @@
 //! priority, unrelated to the rest priority: e.g. a calendar event is nearly top as a notice and
 //! nearly last at rest.
 //!
+//! One notice at a time: the shown one plays out its time and the most important waiting one
+//! follows. Only a superior notice (an answer to the user's own action, a reminder, a ringing
+//! alarm, a problem) cuts in over an ordinary one, and a timed one cut in on is gone for good. A
+//! state (the viewer open, a recording, a download coming) only sits under the queue: whatever
+//! outranks it shows over it, and it comes back after.
+//!
 //! Pure logic: time comes in as milliseconds.
 
 use crate::gesture::{Dir, Edges};
@@ -227,9 +233,9 @@ impl NoticeKind {
         }
     }
 
-    /// How long a notice may wait in the queue. Longer is stale: a track announce overtaken by a reminder
-    /// is useless after the break.
-    fn stale_ms(self) -> Option<u64> {
+    /// How long a notice may wait in the queue; `None` — as long as it takes. Longer is stale: a track
+    /// announce that waited behind a reminder is useless after the break.
+    fn max_wait_ms(self) -> Option<u64> {
         match self {
             // A screenshot waits to be shown: its fate can only be decided on the card.
             Self::Alert
@@ -251,18 +257,25 @@ impl NoticeKind {
             // Still true when the way is clear: an alert lasts long.
             | Self::AppUrgent
             | Self::AppRinging
-            | Self::AppDue => None,
-            Self::AppNews => Some(60_000),
+            | Self::AppDue
+            | Self::AppNews => None,
             // Nobody wants "checking" or "up to date" after the moment has passed.
             Self::UpdateChecking => Some(500),
             Self::UpdateDone => Some(2000),
+            // An answer to a press is pointless once the press is forgotten.
             Self::AlertDone | Self::Paused | Self::Sound | Self::Microphone | Self::Discarded => {
                 Some(1000)
             }
-            Self::Track | Self::LowCharge | Self::SlowCharge | Self::Usage => Some(2000),
-            Self::Power | Self::DeviceDisconnected | Self::AudioSwitch => Some(1000),
-            Self::Download => Some(5000),
-            Self::DeviceConnected | Self::DeviceLow => Some(2000),
+            Self::Power | Self::AudioSwitch => Some(1000),
+            // News of the moment: still worth showing after the notice ahead of it.
+            Self::Track
+            | Self::LowCharge
+            | Self::SlowCharge
+            | Self::Usage
+            | Self::Download
+            | Self::DeviceConnected
+            | Self::DeviceDisconnected
+            | Self::DeviceLow => Some(10_000),
         }
     }
 
@@ -307,19 +320,53 @@ impl NoticeKind {
         )
     }
 
-    /// A reminder can't be swiped away: it is closed by Done or by time. Same for a screenshot:
-    /// while the card is visible, gestures aren't needed.
-    fn swipeable(self) -> bool {
-        !matches!(
+    /// Cuts in over an ordinary notice at once, instead of waiting for it to end. Superior
+    /// notices don't cut in over each other: they wait by priority.
+    fn superior(self) -> bool {
+        matches!(
             self,
-            Self::Alert
-                | Self::Shutter
+            Self::Shutter
                 | Self::Shot
                 | Self::Countdown
                 | Self::Clip
+                | Self::Discarded
+                | Self::Sound
+                | Self::Microphone
+                | Self::Scan
+                | Self::Alert
+                | Self::AlertDone
                 | Self::AppRinging
-                | Self::AppDue
+                | Self::AppUrgent
+                | Self::CriticalCharge
+                | Self::Warning
+                | Self::Failure
+                | Self::UpdateAnswer
+                | Self::Power
+                | Self::AudioSwitch
         )
+    }
+
+    /// Held by the island while something goes on, under the queue rather than in it.
+    fn state(self) -> bool {
+        matches!(
+            self,
+            Self::Viewing | Self::Scan | Self::Recording | Self::Downloading | Self::UpdateChecking
+        )
+    }
+
+    /// A reminder can't be swiped away: it is closed by Done or by time; an alarm and a timer's
+    /// end wait for one of their keys; the shutter and the countdown are about to act.
+    fn swipeable(self) -> bool {
+        !matches!(
+            self,
+            Self::Alert | Self::Shutter | Self::Countdown | Self::AppRinging | Self::AppDue
+        )
+    }
+
+    /// Swiped away, it follows the finger and flies off (left, right or up), and only a longer
+    /// swipe takes it: a card holds the file just made, a stray move must not lose it.
+    fn flings(self) -> bool {
+        matches!(self, Self::Shot | Self::Clip)
     }
 
     /// A state held by the island: it can't be swiped away or paged through,
@@ -378,6 +425,9 @@ pub struct Stage {
     quiet: bool,
     next_id: u64,
     shown: Shown,
+    /// Notices that reached the screen for the first time since the island last asked: their
+    /// sound plays now.
+    appeared: Vec<NoticeKind>,
 }
 
 impl Default for Stage {
@@ -405,6 +455,7 @@ impl Stage {
                 notice: None,
                 sheet: None,
             },
+            appeared: Vec::new(),
         }
     }
 
@@ -480,6 +531,10 @@ impl Stage {
     pub fn end(&mut self, kind: NoticeKind, now: u64) -> bool {
         self.notices.retain(|n| n.kind != kind);
         self.settle(now)
+    }
+
+    pub fn take_appeared(&mut self) -> Vec<NoticeKind> {
+        std::mem::take(&mut self.appeared)
     }
 
     pub fn has(&self, kind: NoticeKind) -> bool {
@@ -568,6 +623,7 @@ impl Stage {
         if self.shows_dismissable() {
             return Edges {
                 dismiss: true,
+                fling: self.shown.notice.is_some_and(|n| n.kind.flings()),
                 ..Edges::default()
             };
         }
@@ -585,6 +641,7 @@ impl Stage {
             up: true,
             sheet: false,
             dismiss: false,
+            fling: false,
         }
     }
 
@@ -624,7 +681,7 @@ impl Stage {
             .filter_map(|n| match n.shown_at {
                 Some(_) if self.held && Some(n.id) == top => None,
                 Some(at) => n.kind.duration_ms().map(|d| at + d),
-                None => n.kind.stale_ms().map(|s| n.posted + s),
+                None => n.kind.max_wait_ms().map(|s| n.posted + s),
             })
             .min()
     }
@@ -666,7 +723,7 @@ impl Stage {
         self.notices.retain(|n| match n.shown_at {
             Some(_) if held && Some(n.id) == top => true,
             Some(at) => n.kind.duration_ms().is_none_or(|d| now < at + d),
-            None => n.kind.stale_ms().is_none_or(|s| now < n.posted + s),
+            None => n.kind.max_wait_ms().is_none_or(|s| now < n.posted + s),
         });
 
         // A manual choice lives while it changes anything: if it matches the automatic one, forget it.
@@ -687,15 +744,53 @@ impl Stage {
             n.kind.activity().is_none_or(|a| present.contains(&a))
                 && (!sheet || n.kind.is_priority())
         };
-        let top = self.notices.iter_mut().filter(visible).max_by(|a, b| {
-            a.kind
-                .priority()
-                .cmp(&b.kind.priority())
-                .then(b.posted.cmp(&a.posted))
+        let best = self
+            .notices
+            .iter_mut()
+            .enumerate()
+            .filter(|(_, n)| visible(n))
+            .max_by(|(_, a), (_, b)| {
+                a.kind
+                    .priority()
+                    .cmp(&b.kind.priority())
+                    .then(b.posted.cmp(&a.posted))
+            })
+            .map(|(i, _)| i);
+        let on_screen = self.shown.notice.and_then(|shown| {
+            self.notices
+                .iter_mut()
+                .enumerate()
+                .find(|(_, n)| n.id == shown.id)
+                .filter(|(_, n)| visible(n))
+                .map(|(i, _)| i)
         });
-        let shown = match top {
+        let pick = match (on_screen, best) {
+            (Some(now_on), Some(best)) if now_on != best => {
+                let (on, next) = (self.notices[now_on].kind, self.notices[best].kind);
+                if on.state() {
+                    Some(best)
+                } else if next.superior() && !on.superior() {
+                    // Cut in on: a timed show doesn't come back for the rest of its time; one
+                    // held by its source (a timer's end) waits under it.
+                    if on.duration_ms().is_some() {
+                        self.notices.remove(now_on);
+                        Some(if now_on < best { best - 1 } else { best })
+                    } else {
+                        Some(best)
+                    }
+                } else {
+                    Some(now_on)
+                }
+            }
+            (Some(now_on), _) => Some(now_on),
+            (None, best) => best,
+        };
+        let shown = match pick.map(|i| &mut self.notices[i]) {
             Some(n) => {
-                n.shown_at.get_or_insert(now);
+                if n.shown_at.is_none() {
+                    n.shown_at = Some(now);
+                    self.appeared.push(n.kind);
+                }
                 if n.kind.is_priority() {
                     self.sheet = None;
                 }
@@ -800,7 +895,6 @@ mod tests {
         let mut s = Stage::new();
         s.set_quiet(true, 0);
         s.open_sheet(Sheet::Apps, 0);
-        s.post(NoticeKind::AppUrgent, 0);
         assert!(s.post(NoticeKind::AppRinging, 10));
         let shown = s.shown();
         assert_eq!(shown.notice.map(|n| n.kind), Some(NoticeKind::AppRinging));
@@ -808,11 +902,17 @@ mod tests {
         assert!(!s.step(Dir::Next, 20), "only its keys take it away");
         assert!(!s.tick(3_600_000));
         assert!(s.end(NoticeKind::AppRinging, 3_600_001));
-        assert_eq!(
-            s.shown().notice,
-            None,
-            "the alert's ten seconds ran out meanwhile"
-        );
+        assert_eq!(s.shown().notice, None);
+    }
+
+    #[test]
+    fn superior_notices_wait_for_each_other_and_none_is_lost() {
+        let mut s = Stage::new();
+        s.post(AppUrgent, 0);
+        s.post(AppRinging, 10);
+        assert_eq!(kind(&s), Some(AppUrgent), "an air raid alert isn't cut short");
+        s.tick(10_000);
+        assert_eq!(kind(&s), Some(AppRinging));
     }
 
     #[test]
@@ -877,7 +977,8 @@ mod tests {
         assert!(s.post(Microphone, 40));
         assert_eq!(kind(&s), Some(Microphone));
         s.post(Alert, 50);
-        assert_eq!(kind(&s), Some(Alert));
+        s.tick(2040);
+        assert_eq!(kind(&s), Some(Alert), "after the indicator's two seconds");
         s.set_quiet(false, 60);
         s.end(Alert, 70);
         assert!(s.post(Track, 3000));
@@ -1095,14 +1196,47 @@ mod tests {
     }
 
     #[test]
-    fn higher_priority_waits_for_nothing() {
+    fn a_notice_waits_for_the_shown_one_to_end_and_goes_stale_in_time() {
         let mut s = Stage::new();
         s.set_presence(Player, Presence::SwipeOnly, 0);
         s.post(Paused, 0);
         s.post(Track, 100);
+        assert_eq!(kind(&s), Some(Paused), "news doesn't cut in on news");
+        s.tick(4000);
         assert_eq!(kind(&s), Some(Track));
-        s.tick(5100);
-        assert_eq!(kind(&s), None, "пауза за это время устарела");
+        s.tick(9000);
+        assert_eq!(kind(&s), None);
+        s.post(Usage, 10_000);
+        s.post(DeviceConnected, 10_050);
+        s.post(Track, 10_100);
+        s.tick(17_000);
+        assert_eq!(kind(&s), Some(DeviceConnected), "the older of the two");
+        s.tick(22_000);
+        assert_eq!(kind(&s), None, "the track waited past its ten seconds");
+    }
+
+    #[test]
+    fn a_superior_notice_cuts_in_and_the_cut_one_never_comes_back() {
+        let mut s = Stage::new();
+        playing(&mut s, 0);
+        s.post(Track, 0);
+        s.post(Sound, 100);
+        assert_eq!(kind(&s), Some(Sound));
+        s.tick(2100);
+        assert_eq!(kind(&s), None, "the track's last three seconds are gone");
+    }
+
+    #[test]
+    fn only_a_notice_s_first_showing_is_new() {
+        let mut s = Stage::new();
+        s.post(AppDue, 0);
+        assert_eq!(s.take_appeared(), [AppDue]);
+        s.post(Alert, 10);
+        assert_eq!(kind(&s), Some(Alert), "a reminder cuts in on a timer's end");
+        assert_eq!(s.take_appeared(), [Alert]);
+        s.end(Alert, 20);
+        assert_eq!(kind(&s), Some(AppDue), "held by its source, it comes back");
+        assert!(s.take_appeared().is_empty(), "and doesn't sound again");
     }
 
     #[test]
@@ -1204,7 +1338,7 @@ mod tests {
         s.post(Recording, 0);
         s.post(Clip, 100);
         assert_eq!(kind(&s), Some(Clip));
-        assert!(!s.can_swipe());
+        assert!(s.edges().dismiss && s.edges().fling, "it flies off a long swipe");
         s.tick(6100);
         assert_eq!(kind(&s), Some(Recording));
     }
@@ -1218,7 +1352,8 @@ mod tests {
         s.post(CriticalCharge, 10);
         assert_eq!(kind(&s), Some(CriticalCharge));
         s.post(Alert, 20);
-        assert_eq!(kind(&s), Some(Alert));
+        s.tick(6010);
+        assert_eq!(kind(&s), Some(Alert), "right after it");
 
         let mut quiet = Stage::new();
         quiet.set_quiet(true, 0);

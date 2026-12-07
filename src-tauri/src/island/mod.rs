@@ -26,6 +26,7 @@ mod app_swipe;
 mod app_time;
 mod apps;
 mod capture;
+mod chimes;
 mod comp;
 mod config;
 mod controls;
@@ -83,6 +84,7 @@ use crate::{
 };
 use app_news::AppNews;
 use apps::Apps;
+use chimes::Chimes;
 use devices::Devices;
 use dialogs::Dialogs;
 use downloads::Downloads;
@@ -475,6 +477,7 @@ struct App {
     explorer: Explorer,
     apps: Apps,
     app_news: AppNews,
+    chimes: Chimes,
     pointer: Pointer,
     region: UserRegion,
 
@@ -596,6 +599,7 @@ impl App {
             explorer: Explorer::default(),
             apps: Apps::default(),
             app_news: AppNews::default(),
+            chimes: Chimes::default(),
             pointer: Pointer::new(),
             region: UserRegion::default(),
             monitor,
@@ -880,6 +884,7 @@ impl App {
             self.sync_rings();
         }
         self.schedule_stage();
+        self.sync_chimes();
         self.sync_shot();
         self.sync_clip();
         self.sync_problem();

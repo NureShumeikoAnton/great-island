@@ -3,7 +3,8 @@
 //! clip) is the island's (`island/replay.rs`); the app says what it wants by
 //! [`Effect::Replay`] and hears how it goes by [`Event::Replay`].
 //!
-//! On or off and the length survive a restart: a replay switched on starts with the island.
+//! On or off and the length survive a restart: a replay switched on starts with the island. A
+//! save names the clip's folder and whether it is split by program; the island finds the program.
 
 use super::{
     Applet, Context, Effect, Event, Icon, Kind, Lifetime, Live, Manifest, Notice,
@@ -11,9 +12,10 @@ use super::{
     ui::{Action, Align, Node, Page, State as Ready, Style, Symbol, Tint},
 };
 use crate::{
+    capture::Place,
     lang::tr,
     region::Regions,
-    replay::{LENGTHS, Order, State, Status, Terms, Wait, megabytes},
+    replay::{LENGTHS, Order, State, Status, Target, Terms, Wait, megabytes},
 };
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,8 @@ const STEP: u16 = 10;
 const KEY: &str = "key";
 const FULLSCREEN: &str = "fullscreen_only";
 const SAVER: &str = "saver_pauses";
+const FOLDER: &str = "folder";
+const BY_APP: &str = "by_app";
 
 /// Two minutes.
 const DEFAULT_STEP: usize = 2;
@@ -86,6 +90,13 @@ impl Replay {
             length: self.length(),
             fullscreen_only: cx.values.toggle(FULLSCREEN),
             saver_pauses: cx.values.toggle(SAVER),
+        }
+    }
+
+    fn target(cx: &Context) -> Target {
+        Target {
+            dir: cx.values.folder(FOLDER).to_string(),
+            by_app: cx.values.toggle(BY_APP),
         }
     }
 
@@ -211,6 +222,22 @@ impl Applet for Replay {
                     kind: FieldKind::Toggle { default: true },
                 },
                 Field {
+                    key: FOLDER,
+                    label: tr!("app.replay.folder").into(),
+                    sub: String::new(),
+                    group: Some(String::new()),
+                    kind: FieldKind::Folder {
+                        place: Place::Replays,
+                    },
+                },
+                Field {
+                    key: BY_APP,
+                    label: tr!("app.replay.by_app").into(),
+                    sub: tr!("app.replay.by_app_sub").into(),
+                    group: None,
+                    kind: FieldKind::Toggle { default: true },
+                },
+                Field {
                     key: FULLSCREEN,
                     label: tr!("app.replay.fullscreen_only").into(),
                     sub: String::new(),
@@ -244,7 +271,7 @@ impl Applet for Replay {
                 vec![Effect::Save, self.run(cx)]
             }
             Event::Press(SAVE) | Event::Hotkey(KEY) if self.saved.on => {
-                vec![Effect::Replay(Order::Save)]
+                vec![Effect::Replay(Order::Save(Self::target(cx)))]
             }
             Event::Hotkey(KEY) => {
                 let mut notice = Notice::new(Symbol::Replay, Tint::Caution, tr!("app.replay.is_off"));
@@ -378,7 +405,10 @@ mod tests {
             [Effect::Notify(_)]
         ));
         app.update(Event::Press(TOGGLE), &cx);
-        let save = vec![Effect::Replay(Order::Save)];
+        let save = vec![Effect::Replay(Order::Save(Target {
+            dir: String::new(),
+            by_app: true,
+        }))];
         assert_eq!(app.update(Event::Hotkey(KEY), &cx), save);
         assert_eq!(app.update(Event::Press(SAVE), &cx), save);
         assert!(app.update(Event::Hotkey("other"), &cx).is_empty());

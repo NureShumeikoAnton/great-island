@@ -17,6 +17,6 @@ pub mod videos;
 
 pub use crate::files::adapters::{known_folder, open, show_in_folder};
 pub use clipboard::SystemClipboard;
-pub use files::{free_name, free_space};
+pub use files::{free_name, free_space, free_stamped};
 pub use grab::capture;
 pub use screen::{hide_from_capture, now, screen_rect, wait_for_hiding, whole_monitor};

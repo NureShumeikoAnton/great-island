@@ -7,8 +7,10 @@
 //!    front, if the app's settings say so (the badge pales). A screen recording stops it: the
 //!    ring starts over when the recording ends. A lock or sleep keeps the ring: the lock screen
 //!    itself is never captured.
-//! 3. The app's key or round button saves: the clip goes to the recordings' folder and ends in
-//!    the same card as a recording, titled as a replay. A press right after a save, or during a
+//! 3. The app's key or round button saves: the clip goes to the app's folder (Windows' clips
+//!    folder by default), named after the fullscreen program in front at that moment and, if the
+//!    app says so, into a folder of its own; it ends in the same card as a recording, titled as
+//!    a replay. A press right after a save, or during a
 //!    recording, says there is nothing to save.
 //! 4. The app hears every change, and each second the buffer's time while its page is open.
 //!
@@ -20,15 +22,20 @@ use crate::{
     apps::Event as AppEvent,
     capture::{
         Source,
-        adapters::{self as system, sound::microphone_ready, videos::usable_dir},
+        adapters::{
+            self as system,
+            sound::microphone_ready,
+            videos::{replays_dir, usable_dir},
+        },
         video::{Plan, Recipe, Take},
     },
     fault::{Cause, Fault, What},
     journal,
     lang::tr,
     replay::{
-        Order, State, Status, Terms, Wait,
-        adapters::{Engine, Event, Setup, default_dir},
+        Order, State, Status, Target, Terms, Wait,
+        adapters::{Engine, Event, Setup, default_dir, front},
+        front::name,
     },
 };
 use windows::Win32::{
@@ -74,7 +81,7 @@ impl App {
                 self.replay.terms = None;
                 self.sync_replay();
             }
-            Order::Save => self.save_replay(),
+            Order::Save(target) => self.save_replay(&target),
         }
     }
 
@@ -187,18 +194,19 @@ impl App {
         self.replay.engine.is_some()
     }
 
-    fn save_replay(&mut self) {
+    fn save_replay(&mut self, target: &Target) {
         let Some(engine) = &self.replay.engine else {
             if self.replay.terms.is_some() && self.recording_on() {
                 self.report(Fault::of(What::ReplayNothing, Cause::Busy));
             }
             return;
         };
-        let (dir, fallback) = usable_dir(&self.settings.recordings_dir);
-        let stem = system::now().named(&tr!("file.replay"));
+        let (base, fallback) = usable_dir(&target.dir, replays_dir());
+        let app = front::fullscreen().as_ref().and_then(name);
+        let (dir, stem) = target.place(&base, app.as_deref(), &system::now());
         engine.save(&dir, &stem);
         if let Some(failed) = fallback {
-            self.report(Fault::new(What::RecordFolder, failed));
+            self.report(Fault::new(What::ReplayFolder, failed));
         }
     }
 

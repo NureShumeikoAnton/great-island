@@ -3,7 +3,7 @@
 
 use super::super::video::{FileClipboard, Shelf};
 use crate::{
-    capture::adapters::{SystemClipboard, free_name, known_folder},
+    capture::adapters::{SystemClipboard, free_stamped, known_folder},
     fault::{Cause, Failed},
     lang::{self, Lang, tr, tr_for},
 };
@@ -12,13 +12,11 @@ use std::{
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
 };
-use windows::Win32::UI::Shell::FOLDERID_Videos;
+use windows::Win32::UI::Shell::{FOLDERID_AppCaptures, FOLDERID_Videos};
 
 /// Recordings stashed by Ctrl+X live this long; the clipboard has moved on by then.
 const SHELF_LIFE: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Videos\\Screen Recordings, named in the interface language. A folder made under the other
-/// language is reused, so switching language doesn't split the recordings.
 /// Deletes a recording for good, bypassing the recycle bin (like a deleted screenshot).
 pub fn remove(path: &Path) -> Result<(), Failed> {
     // The video window's player lets the file go a moment after it stops: a sharing violation
@@ -50,22 +48,32 @@ pub fn default_dir() -> PathBuf {
         .unwrap_or_else(|| videos.join(&*tr!("folder.recordings")))
 }
 
-/// Where to record: `custom` from the settings; empty — the default folder. A custom
-/// folder that can't be used gives way to the default one, with the reason.
-pub fn usable_dir(custom: &str) -> (PathBuf, Option<Failed>) {
+/// Videos\Captures, where Windows' Game Bar keeps its clips (Explorer shows it under a localized
+/// name); it follows the folder if the user moved it.
+pub fn replays_dir() -> PathBuf {
+    known_folder(&FOLDERID_AppCaptures).unwrap_or_else(|| {
+        known_folder(&FOLDERID_Videos)
+            .unwrap_or_else(|| PathBuf::from("."))
+            .join("Captures")
+    })
+}
+
+/// Where to write: `custom` from the settings; empty — `default`. A custom folder that can't be
+/// used gives way to the default one, with the reason.
+pub fn usable_dir(custom: &str, default: PathBuf) -> (PathBuf, Option<Failed>) {
     let custom = custom.trim();
     if custom.is_empty() {
-        return (default_dir(), None);
+        return (default, None);
     }
     match fs::create_dir_all(custom) {
         Ok(()) => (PathBuf::from(custom), None),
-        Err(e) => (default_dir(), Some(e.into())),
+        Err(e) => (default, Some(e.into())),
     }
 }
 
 pub fn reserve(dir: &Path, stem: &str) -> Result<PathBuf, Failed> {
     fs::create_dir_all(dir)?;
-    Ok(free_name(dir, stem, "mp4"))
+    Ok(free_stamped(dir, stem, "mp4"))
 }
 
 pub struct TempShelf {

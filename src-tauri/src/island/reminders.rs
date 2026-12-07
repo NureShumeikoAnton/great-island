@@ -3,7 +3,7 @@
 //!
 //! When a reminder is due is decided by `crate::scheduler`.
 
-use super::{App, log, timers};
+use super::{App, chimes::NoticeSound, log, timers};
 use crate::{
     platform,
     scheduler::{Env, Event},
@@ -63,7 +63,8 @@ impl App {
             // Not follow_monitor: the alert is on screen at once and must not wait for the island to be at rest.
             self.monitor = self.wanted_monitor();
             self.relayout();
-            sound::play(&self.reminders.last_tone, sound::Kind::Start, volume);
+            let tone = NoticeSound::Tone(self.reminders.last_tone.clone(), sound::Kind::Start);
+            self.chime_with(NoticeKind::Alert, tone);
         }
         if events.contains(&Event::AlertFinished { natural: true }) {
             sound::play(&self.reminders.last_tone, sound::Kind::End, volume);
@@ -81,6 +82,7 @@ impl App {
             self.save();
         }
         self.schedule_stage();
+        self.sync_chimes();
         self.sync_visibility();
         self.render();
         self.sync_rings();

@@ -33,6 +33,13 @@ const PULL_COMMIT: f32 = 24.0;
 const PULL_FLICK_SPEED: f32 = 0.3;
 const PULL_FLICK_DISTANCE: f32 = 8.0;
 const PULL_RUBBER_LIMIT: f32 = 20.0;
+/// A flung notice goes only this far, or on a fast flick past `FLING_FLICK_DISTANCE`: farther
+/// than a swipe, so a stray move keeps it.
+const FLING_COMMIT: f32 = 80.0;
+const FLING_FLICK_SPEED: f32 = 0.6;
+const FLING_FLICK_DISTANCE: f32 = 32.0;
+/// A flung notice moves by this share of the finger's move: it feels held back.
+const FLING_FOLLOW: f32 = 0.7;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dir {
@@ -78,6 +85,9 @@ pub struct Edges {
     pub sheet: bool,
     /// A notice is on screen: any swipe only takes it away; the other edges are ignored.
     pub dismiss: bool,
+    /// The notice to take away follows the finger left, right or up and flies off, and only a
+    /// longer swipe takes it.
+    pub fling: bool,
 }
 
 impl Edges {
@@ -120,6 +130,10 @@ pub enum Output {
     PullEnd(Pull, bool),
     Bump(Dir),
     Dismiss,
+    /// A flung notice's offset, right and down positive.
+    Fling(f32, f32),
+    /// true = it flies off the way it went, false = back in place.
+    FlingEnd(bool),
 }
 
 #[derive(Debug)]
@@ -135,6 +149,8 @@ enum State {
     },
     Holding,
     Dragging(Drag),
+    /// A notice following the finger: `pull` is `None` sideways, `Some(Up)` upward.
+    Flinging(Drag),
     Dismissing {
         x: f32,
         y: f32,
@@ -270,6 +286,24 @@ impl Gestures {
                 if *zone == Zone::Button || dx.abs().max(dy.abs()) < SWIPE_THRESHOLD {
                     return None;
                 }
+                if self.edges.fling {
+                    let horizontal = dx.abs() >= dy.abs();
+                    // Down leads nowhere: the press is spent.
+                    if *wandered || (!horizontal && dy > 0.0) {
+                        *wandered = true;
+                        return None;
+                    }
+                    let (pull, origin, along) = if horizontal {
+                        (None, *x0 + SWIPE_THRESHOLD * dx.signum(), x)
+                    } else {
+                        (Some(Pull::Up), *y0 - SWIPE_THRESHOLD, y)
+                    };
+                    let mut drag = Drag::new(pull, origin, now, false);
+                    drag.push(now, along - origin);
+                    let output = fling_offset(&drag);
+                    self.state = State::Flinging(drag);
+                    return Some(output);
+                }
                 if self.edges.dismiss {
                     self.state = State::Dismissing {
                         x: *x0,
@@ -310,6 +344,11 @@ impl Gestures {
                 };
                 Some(self.follow(drag))
             }
+            State::Flinging(drag) => {
+                let along = if drag.pull.is_some() { y } else { x };
+                drag.push(now, along - drag.origin);
+                Some(fling_offset(drag))
+            }
             State::Dismissing { x: x0, y: y0, far } => {
                 *far |= (x - *x0).hypot(y - *y0) >= COMMIT_DISTANCE;
                 None
@@ -322,6 +361,7 @@ impl Gestures {
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Pressed { wandered, .. } => (!wandered).then_some(Output::Click),
             State::Dismissing { far, .. } => far.then_some(Output::Dismiss),
+            State::Flinging(drag) => Some(Output::FlingEnd(flung(&drag))),
             State::Holding => Some(Output::HoldEnd),
             State::Dragging(drag) if !drag.touchpad => Some(self.finish(&drag)),
             other => {
@@ -334,6 +374,7 @@ impl Gestures {
     pub fn cancel(&mut self) -> Option<Output> {
         match std::mem::replace(&mut self.state, State::Idle) {
             State::Holding => Some(Output::HoldEnd),
+            State::Flinging(_) => Some(Output::FlingEnd(false)),
             State::Dragging(Drag {
                 pull: Some(pull), ..
             }) => Some(Output::PullEnd(pull, false)),
@@ -365,7 +406,7 @@ impl Gestures {
     /// Horizontal two-finger scroll (WM_MOUSEHWHEEL): positive delta = right.
     pub fn hscroll(&mut self, now: u64, delta: i32, edges: Edges) -> Option<Output> {
         if edges.dismiss {
-            return self.sweep(now, delta);
+            return self.sweep(now, delta, edges.fling);
         }
         if edges.sheet && matches!(self.state, State::Idle) {
             return None;
@@ -379,7 +420,7 @@ impl Gestures {
     /// touchpad setting that is fingers moving down, so the content moves down too.
     pub fn vscroll(&mut self, now: u64, delta: i32, edges: Edges) -> Option<Output> {
         if edges.dismiss {
-            return self.sweep(now, delta);
+            return self.sweep(now, delta, edges.fling);
         }
         let pulling = match &self.state {
             State::Dragging(drag) if drag.touchpad => drag.pull,
@@ -447,8 +488,9 @@ impl Gestures {
         Some(self.follow(drag))
     }
 
-    /// Far enough any way takes the notice; the inertia after it is swallowed so it doesn't take the next one.
-    fn sweep(&mut self, now: u64, delta: i32) -> Option<Output> {
+    /// Far enough any way takes the notice (farther for one that flings); the inertia after it is
+    /// swallowed so it doesn't take the next one.
+    fn sweep(&mut self, now: u64, delta: i32, fling: bool) -> Option<Output> {
         if !matches!(self.state, State::Idle) {
             return None;
         }
@@ -463,7 +505,8 @@ impl Gestures {
             far
         };
         let far = far + delta.unsigned_abs() as f32 * TOUCHPAD_PX_PER_UNIT;
-        if far < COMMIT_DISTANCE {
+        let needed = if fling { FLING_COMMIT } else { COMMIT_DISTANCE };
+        if far < needed {
             self.sweep = (far, now);
             return None;
         }
@@ -572,6 +615,26 @@ impl Gestures {
     }
 }
 
+fn fling_offset(drag: &Drag) -> Output {
+    let moved = match drag.pull {
+        // Only up: back down past the start is all rubber.
+        Some(_) if drag.raw > 0.0 => rubber(drag.raw),
+        _ => drag.raw * FLING_FOLLOW,
+    };
+    match drag.pull {
+        None => Output::Fling(moved, 0.0),
+        Some(_) => Output::Fling(0.0, moved),
+    }
+}
+
+fn flung(drag: &Drag) -> bool {
+    let (distance, speed) = match drag.pull {
+        None => (drag.raw.abs(), drag.velocity() * drag.raw.signum()),
+        Some(_) => (-drag.raw, -drag.velocity()),
+    };
+    distance >= FLING_COMMIT || (speed >= FLING_FLICK_SPEED && distance >= FLING_FLICK_DISTANCE)
+}
+
 pub fn rubber(x: f32) -> f32 {
     rubber_to(RUBBER_LIMIT, x)
 }
@@ -600,6 +663,7 @@ mod tests {
         up: false,
         sheet: false,
         dismiss: false,
+        fling: false,
     };
     const BOTH: Edges = Edges {
         prev: true,
@@ -626,6 +690,35 @@ mod tests {
         dismiss: true,
         ..NONE
     };
+    const CARD: Edges = Edges {
+        fling: true,
+        ..NOTICE
+    };
+
+    #[test]
+    fn a_card_follows_the_finger_and_goes_only_on_a_long_swipe() {
+        let mut g = Gestures::new();
+        g.press(0, 100.0, 20.0, Zone::Swipe, CARD);
+        assert_eq!(g.move_to(10, 140.0, 22.0), Some(Output::Fling(23.8, 0.0)));
+        assert_eq!(g.move_to(400, 150.0, 22.0), Some(Output::Fling(30.8, 0.0)));
+        assert_eq!(g.release(), Some(Output::FlingEnd(false)), "an ordinary swipe keeps it");
+        g.press(1000, 100.0, 20.0, Zone::Swipe, CARD);
+        g.move_to(1010, 70.0, 20.0);
+        g.move_to(1500, 10.0, 20.0);
+        assert_eq!(g.release(), Some(Output::FlingEnd(true)), "far to the left");
+    }
+
+    #[test]
+    fn a_card_flies_up_on_a_flick_and_not_down() {
+        let mut g = Gestures::new();
+        g.press(0, 100.0, 60.0, Zone::Swipe, CARD);
+        assert_eq!(g.move_to(10, 101.0, 40.0), Some(Output::Fling(0.0, -9.8)));
+        g.move_to(40, 101.0, 10.0);
+        assert_eq!(g.release(), Some(Output::FlingEnd(true)), "a quick flick up");
+        g.press(1000, 100.0, 10.0, Zone::Swipe, CARD);
+        assert_eq!(g.move_to(1010, 100.0, 60.0), None, "down leads nowhere");
+        assert_eq!(g.release(), None, "and isn't a click");
+    }
 
     #[test]
     fn the_ribbon_pulls_both_ways_and_the_apps_close_downward() {

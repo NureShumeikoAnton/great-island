@@ -4,6 +4,7 @@
 
 use crate::{
     apps,
+    capture::Place,
     fault::{Fault, What},
     hotkey::{Hotkey, Problem},
     journal,
@@ -125,13 +126,16 @@ struct KeyCheck {
     snipping: bool,
 }
 
+/// `owner` is the field asking: "shot", "area", "record", "scan" or "<app>/<field>"; none —
+/// only the label is wanted. Which other field has the same key is the window's to say: it knows
+/// what isn't written yet.
 #[tauri::command]
-fn check_hotkey(key: Hotkey) -> KeyCheck {
+fn check_hotkey(key: Hotkey, owner: Option<String>) -> KeyCheck {
     let problem = match key.check() {
         Some(Problem::Unknown) => Some("unknown"),
         Some(Problem::TooPlain) => Some("tooPlain"),
-        // The island holds the saved combination itself: checking it is pointless.
-        None if island_holds(&key) => None,
+        // The island holds this field's saved key itself: Windows would call it taken.
+        None if owner.is_some_and(|owner| saved_key(&owner).as_ref() == Some(&key)) => None,
         None if !platform::hotkey_free(&key) => Some("busy"),
         None => None,
     };
@@ -142,16 +146,19 @@ fn check_hotkey(key: Hotkey) -> KeyCheck {
     }
 }
 
-fn island_holds(key: &Hotkey) -> bool {
+fn saved_key(owner: &str) -> Option<Hotkey> {
     let saved = Settings::load(&persist::settings_path());
-    [
-        &saved.screenshot_key,
-        &saved.area_key,
-        &saved.record_key,
-        &saved.scan_key,
-    ]
-    .into_iter()
-    .any(|held| held.as_ref() == Some(key))
+    match owner {
+        "shot" => saved.screenshot_key,
+        "area" => saved.area_key,
+        "record" => saved.record_key,
+        "scan" => saved.scan_key,
+        _ => {
+            let (app, field) = owner.split_once('/')?;
+            let value = saved.apps.get(app)?.values.get(field)?;
+            serde_json::from_value(value.clone()).ok()
+        }
+    }
 }
 
 #[derive(serde::Serialize)]
@@ -190,7 +197,7 @@ struct FieldView {
     label: String,
     sub: String,
     group: Option<String>,
-    /// "toggle", "choice", "text", "lookup", "lookups", "number" or "hotkey".
+    /// "toggle", "choice", "text", "lookup", "lookups", "number", "hotkey" or "folder".
     kind: &'static str,
     default: serde_json::Value,
     /// A choice's options; empty for the other kinds.
@@ -199,6 +206,10 @@ struct FieldView {
     max: u8,
     min: u8,
     unit: String,
+    /// A folder's place, for its dialog; `None` for the other kinds.
+    place: Option<Place>,
+    /// Where an empty folder writes; empty for the other kinds.
+    fallback: String,
 }
 
 #[derive(Serialize)]
@@ -212,6 +223,7 @@ fn field_view(field: apps::prefs::Field) -> FieldView {
     use serde_json::Value;
     let mut options = Vec::new();
     let (mut max, mut min, mut unit) = (0, 0, String::new());
+    let mut place = None;
     let (kind, default) = match field.kind {
         FieldKind::Toggle { default } => ("toggle", Value::Bool(default)),
         FieldKind::Choice {
@@ -240,6 +252,10 @@ fn field_view(field: apps::prefs::Field) -> FieldView {
             ("number", Value::from(default))
         }
         FieldKind::Hotkey => ("hotkey", Value::Null),
+        FieldKind::Folder { place: p } => {
+            place = Some(p);
+            ("folder", Value::String(String::new()))
+        }
     };
     FieldView {
         key: field.key,
@@ -252,6 +268,8 @@ fn field_view(field: apps::prefs::Field) -> FieldView {
         max,
         min,
         unit,
+        fallback: place.map_or_else(String::new, |p| default_dir(p).display().to_string()),
+        place,
     }
 }
 
@@ -364,6 +382,15 @@ fn release_print_screen() -> bool {
     platform::release_print_screen()
 }
 
+fn default_dir(place: Place) -> PathBuf {
+    use crate::capture::adapters::videos;
+    match place {
+        Place::Screenshots => shot::adapters::default_dir(),
+        Place::Recordings => videos::default_dir(),
+        Place::Replays => videos::replays_dir(),
+    }
+}
+
 #[tauri::command]
 fn default_screenshot_dir() -> String {
     shot::adapters::default_dir().display().to_string()
@@ -374,23 +401,23 @@ fn default_recordings_dir() -> String {
     crate::capture::adapters::videos::default_dir().display().to_string()
 }
 
-/// `recordings` picks the recordings folder, otherwise screenshots. `None` = cancelled.
+/// `None` = cancelled.
 #[tauri::command]
 async fn pick_folder(
     window: tauri::WebviewWindow,
     current: String,
-    recordings: bool,
+    place: Place,
 ) -> Option<String> {
     // The window is passed as a number so it can be handed to another thread.
     let owner = window.hwnd().ok().map(|hwnd| hwnd.0 as isize);
     // The dialog has its own thread with its own COM; wait for the answer there.
-    std::thread::spawn(move || pick(owner, &current, recordings))
+    std::thread::spawn(move || pick(owner, &current, place))
         .join()
         .ok()
         .flatten()
 }
 
-fn pick(owner: Option<isize>, current: &str, recordings: bool) -> Option<String> {
+fn pick(owner: Option<isize>, current: &str, place: Place) -> Option<String> {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let dialog: IFileOpenDialog =
@@ -399,17 +426,12 @@ fn pick(owner: Option<isize>, current: &str, recordings: bool) -> Option<String>
         dialog
             .SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM)
             .ok()?;
-        let (title, default) = if recordings {
-            (
-                tr!("settings.pick_recordings"),
-                crate::capture::adapters::videos::default_dir(),
-            )
-        } else {
-            (
-                tr!("settings.pick_screenshots"),
-                shot::adapters::default_dir(),
-            )
+        let title = match place {
+            Place::Screenshots => tr!("settings.pick_screenshots"),
+            Place::Recordings => tr!("settings.pick_recordings"),
+            Place::Replays => tr!("settings.pick_replays"),
         };
+        let default = default_dir(place);
         let _ = dialog.SetTitle(&HSTRING::from(&*title));
         let start = match current.trim() {
             "" => default,

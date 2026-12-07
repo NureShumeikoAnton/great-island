@@ -18,7 +18,7 @@
 //!    was; its keys (a timer's Pause) come to the app with the page closed. Its badge is a grey
 //!    sign on the collapsed island, next to the moon.
 
-use super::{App, view::APP_BADGES};
+use super::{App, chimes::NoticeSound, view::APP_BADGES};
 use crate::{
     apps::{Chime, Event, Icon, Manifest, Notice, Reach, Ribbon, ui::Action, ui::Symbol, ui::Tint},
     control::ControlId,
@@ -95,18 +95,17 @@ impl App {
         let kind = kind_of(&notice);
         let (chime, ring) = (notice.sound, notice.ring);
         *self.app_news.slot(kind) = Some(Posted { app, notice });
-        let now = self.now_ms();
-        self.stage.post(kind, now);
         // Only what passes Do Not Disturb rings in it; a timer's end shows there silently.
         let quiet = self.controls.is_on(ControlId::DoNotDisturb) && kind == NoticeKind::AppDue;
-        if self.stage.has(kind) && !quiet {
+        if !quiet {
             if let Some(ring) = ring {
-                sound::ring(ring, self.settings.volume);
-                self.app_news.sounding = true;
+                self.chime_with(kind, NoticeSound::Ring(ring));
             } else if let Some(chime) = chime {
-                sound::cue(cue(chime), self.settings.volume);
+                self.chime_with(kind, NoticeSound::Cue(cue(chime)));
             }
         }
+        let now = self.now_ms();
+        self.stage.post(kind, now);
         // A newer notice of a shown kind keeps the stage as it is: the content still changed.
         self.after_stage(true);
     }
@@ -241,6 +240,11 @@ impl App {
         if changed {
             self.after_stage(changed);
         }
+    }
+
+    pub(super) fn start_ring(&mut self, ring: crate::apps::Ring) {
+        sound::ring(ring, self.settings.volume);
+        self.app_news.sounding = true;
     }
 
     pub(super) fn app_ringing(&self) -> bool {

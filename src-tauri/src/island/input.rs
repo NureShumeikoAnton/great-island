@@ -226,6 +226,10 @@ impl App {
             Some(Hit::Player(PlayerHit::Copy)) if self.stage.can_swipe() => Zone::Swipe,
             // The downloads card is all picture and text: a move over them takes the notice away.
             Some(Hit::DownloadOpen | Hit::DownloadFolder) => Zone::Swipe,
+            // So are a capture's card (a click opens or copies) and a problem (a click takes it).
+            Some(Hit::Card | Hit::CardCopy | Hit::Problem) if self.stage.can_swipe() => Zone::Swipe,
+            // A tile opens its app on a click; a move pulls the row closed or scrolls it.
+            Some(Hit::Launch(_) | Hit::AddApps) => Zone::Swipe,
             // The whole card is the ribbon's page: a click opens it, a move goes on along the ribbon.
             Some(Hit::Ribbon) => Zone::Swipe,
             Some(_) => Zone::Button,
@@ -505,9 +509,13 @@ impl App {
                 self.step_to(dir);
             }
             Output::Bump(dir) => log(self.scene.bump(dir)),
-            Output::Dismiss => {
-                let changed = self.stage.dismiss(self.now_ms());
-                self.after_stage(changed);
+            Output::Dismiss => self.dismiss_notice(),
+            Output::Fling(x, y) => log(self.scene.fling(x, y)),
+            Output::FlingEnd(away) => {
+                log(self.scene.settle_fling(away));
+                if away {
+                    self.dismiss_notice();
+                }
             }
             Output::HoldStart => {
                 if let Some(Hit::Timer(id)) = self.pointer.pressed.clone() {
@@ -517,6 +525,16 @@ impl App {
             Output::HoldEnd => self.stop_skip(),
             Output::Click => {}
         }
+    }
+
+    /// A problem taken away by a swipe is seen, as by a click.
+    fn dismiss_notice(&mut self) {
+        if self.stage.shown().notice.is_some_and(|n| n.kind.is_problem()) {
+            self.dismiss_problem();
+            return;
+        }
+        let changed = self.stage.dismiss(self.now_ms());
+        self.after_stage(changed);
     }
 
     fn step_to(&mut self, dir: Dir) {

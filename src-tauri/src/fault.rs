@@ -72,12 +72,13 @@ pub enum What {
     ReplayStart,
     ReplayStopped,
     ReplaySave,
+    ReplayFolder,
     /// A save pressed with nothing new to save, or during a recording.
     ReplayNothing,
 }
 
 impl What {
-    pub const ALL: [What; 54] = [
+    pub const ALL: [What; 55] = [
         What::RecordStart,
         What::RecordBroken,
         What::RecordLost,
@@ -131,6 +132,7 @@ impl What {
         What::ReplayStart,
         What::ReplayStopped,
         What::ReplaySave,
+        What::ReplayFolder,
         What::ReplayNothing,
     ];
 
@@ -215,6 +217,7 @@ impl What {
             Self::ReplayStart => "REPLAY-START",
             Self::ReplayStopped => "REPLAY-STOPPED",
             Self::ReplaySave => "REPLAY-SAVE",
+            Self::ReplayFolder => "REPLAY-FOLDER",
             Self::ReplayNothing => "REPLAY-NOTHING",
         }
     }
@@ -279,6 +282,7 @@ impl What {
             Self::ReplayStart => tr_for!(lang, "fault.title.replay_start"),
             Self::ReplayStopped => tr_for!(lang, "fault.title.replay_stopped"),
             Self::ReplaySave => tr_for!(lang, "fault.title.replay_save"),
+            Self::ReplayFolder => tr_for!(lang, "fault.title.replay_folder"),
             Self::ReplayNothing => tr_for!(lang, "fault.title.replay_nothing"),
         }
         .into_owned()
@@ -481,6 +485,7 @@ impl Fault {
             (RecordStopped, MonitorGone) => tr!("fault.reason.record_stopped_monitor_gone"),
             (RecordStopped, DisplayChanged) => tr!("fault.reason.record_stopped_display_changed"),
             (RecordFolder, _) => tr!("fault.reason.record_folder"),
+            (ReplayFolder, _) => tr!("fault.reason.replay_folder"),
             (RecordMic, NoAccess) => tr!("fault.reason.record_mic_no_access"),
             (RecordMic, _) => tr!("fault.reason.record_mic"),
             (RecordMicLost, _) => tr!("fault.reason.record_mic_lost"),

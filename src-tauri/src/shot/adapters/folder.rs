@@ -4,7 +4,7 @@ use super::super::{Gallery, file_stem};
 use crate::{
     capture::{
         Image, Stamp,
-        adapters::{free_name, known_folder},
+        adapters::{free_stamped, known_folder},
     },
     fault::Failed,
 };
@@ -54,7 +54,7 @@ impl Folder {
 
 fn save_into(dir: &Path, image: &Image, stamp: Stamp) -> std::result::Result<PathBuf, Failed> {
     fs::create_dir_all(dir)?;
-    let path = free_name(dir, &file_stem(&stamp), "png");
+    let path = free_stamped(dir, &file_stem(&stamp), "png");
     if let Err(e) = write_png(image, &path) {
         let _ = fs::remove_file(&path);
         return Err(e.into());

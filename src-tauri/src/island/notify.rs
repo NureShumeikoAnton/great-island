@@ -12,7 +12,7 @@
 //!    holds it until it ends. Shown: its slot's stage kind and its sound.
 //! 5. Below 10% on battery the collapsed island keeps a red battery (`battery_badge`).
 
-use super::{App, timers};
+use super::{App, chimes::NoticeSound, timers};
 use crate::{
     control::ControlId,
     journal,
@@ -252,21 +252,23 @@ impl App {
                     .faces
                     .entry(share.exe.clone())
                     .or_insert_with(|| Face {
-                        name: processes::app_name(&share.exe)
+                        name: crate::program::description(&share.exe)
                             .unwrap_or_else(|| processes::file_stem(&share.exe)),
                         icon: icon_of_exe(&share.exe).map(Arc::new),
                     });
             }
         }
-        let volume = self.settings.volume;
-        match &notice {
-            Notice::Low { .. } => sound::cue(sound::Cue::Pulse, volume),
-            Notice::Critical { .. } => sound::cue(sound::Cue::Fall, volume),
-            Notice::Plugged { .. } => sound::play("breath", sound::Kind::Start, volume),
-            Notice::Unplugged { .. } => sound::play("breath", sound::Kind::End, volume),
-            _ => {}
-        }
+        let chime = match &notice {
+            Notice::Low { .. } => Some(NoticeSound::Cue(sound::Cue::Pulse)),
+            Notice::Critical { .. } => Some(NoticeSound::Cue(sound::Cue::Fall)),
+            Notice::Plugged { .. } => Some(NoticeSound::Tone("breath".into(), sound::Kind::Start)),
+            Notice::Unplugged { .. } => Some(NoticeSound::Tone("breath".into(), sound::Kind::End)),
+            _ => None,
+        };
         let slot = notice.slot();
+        if let Some(chime) = chime {
+            self.chime_with(kind_of(slot), chime);
+        }
         self.notify.shown.retain(|n| n.slot() != slot);
         self.notify.shown.push(notice);
         self.stage.post(kind_of(slot), self.now_ms());

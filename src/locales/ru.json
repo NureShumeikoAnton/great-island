@@ -163,6 +163,7 @@
   "hotkey.same_as_shot": "Это сочетание уже у скриншота.",
   "hotkey.same_as_area": "Это сочетание уже у скриншота области.",
   "hotkey.same_as_scan": "Это сочетание уже у сканера текста.",
+  "hotkey.same_as_app": "Это сочетание уже у приложения «{{app}}».",
   "hotkey.press": "Нажмите сочетание…",
   "hotkey.none": "Не задана",
   "hotkey.cancel": "Отмена",

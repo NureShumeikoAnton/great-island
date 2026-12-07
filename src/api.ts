@@ -110,7 +110,7 @@ export interface FieldView {
   sub: string;
   /** Not null: a new group of rows starts here, under this title (empty: no title). */
   group: string | null;
-  kind: "toggle" | "choice" | "text" | "lookup" | "lookups" | "number" | "hotkey";
+  kind: "toggle" | "choice" | "text" | "lookup" | "lookups" | "number" | "hotkey" | "folder";
   default: unknown;
   /** A choice's options; empty for the other kinds. */
   options: { value: string; label: string }[];
@@ -120,7 +120,14 @@ export interface FieldView {
   min: number;
   /** After a number ("min"); empty for the other kinds. */
   unit: string;
+  /** A folder's place, for its dialog; null for the other kinds. */
+  place: Place | null;
+  /** Where an empty folder writes; empty for the other kinds. */
+  fallback: string;
 }
+
+/** Whose folder it is: an empty setting means where Windows keeps that kind of file. */
+export type Place = "screenshots" | "recordings" | "replays";
 
 /** An item of a lookup field. */
 export interface Choice {
@@ -247,9 +254,9 @@ export const api = {
   defaultScreenshotDir: () => invoke<string>("default_screenshot_dir"),
   defaultRecordingsDir: () => invoke<string>("default_recordings_dir"),
   /** null = the user cancelled. */
-  pickFolder: (current: string, recordings = false) =>
-    invoke<string | null>("pick_folder", { current, recordings }),
-  checkHotkey: (key: Hotkey) => invoke<KeyCheck>("check_hotkey", { key }),
+  pickFolder: (current: string, place: Place) => invoke<string | null>("pick_folder", { current, place }),
+  /** `owner`: the field asking ("shot", "<app>/<field>"), so its own saved key isn't "busy". */
+  checkHotkey: (key: Hotkey, owner: string | null = null) => invoke<KeyCheck>("check_hotkey", { key, owner }),
   /** false = the setting couldn't be written. */
   releasePrintScreen: () => invoke<boolean>("release_print_screen"),
   displays: () => invoke<Display[]>("list_displays"),

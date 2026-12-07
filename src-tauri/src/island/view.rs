@@ -13,6 +13,7 @@ mod dial;
 mod download;
 mod field;
 mod file_icon;
+mod fling;
 mod live;
 pub(super) use file_icon::sheet;
 mod menu;
@@ -389,6 +390,8 @@ pub struct Scene {
     incoming: Option<(Dir, Content)>,
     pulled: Option<Content>,
     dragging: bool,
+    /// Where a flung notice is now, to fly it off the same way.
+    flung: (f32, f32),
     shudder: CompositionPropertySet,
 }
 
@@ -485,6 +488,7 @@ impl Scene {
             incoming: None,
             pulled: None,
             dragging: false,
+            flung: (0.0, 0.0),
             shudder,
         };
         scene.bind_island_offset()?;
